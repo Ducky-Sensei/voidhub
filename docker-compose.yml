@@ -1,0 +1,86 @@
+# Void hub — start everything with:  docker compose up -d --build
+# Pages:  http://localhost:8620/dashboard, on the Pi http://voidhub.local/dashboard   /setup   /overlay?obs=1 (OBS browser source: stream sounds)
+name: void-hub
+
+services:
+  db:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: void
+      POSTGRES_USER: void
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U void -d void"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  hub:
+    build: ./hub
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgres://void:${POSTGRES_PASSWORD}@db:5432/void
+      PORT: 8620
+      OBS_URL: ${OBS_URL:-}
+      OBS_PASSWORD: ${OBS_PASSWORD:-}
+      HUB_KEY: ${HUB_KEY:-}             # set on the Pi: only the PC that knows it may open the hub
+      ALLOWED_IPS: ${ALLOWED_IPS:-}     # more devices that may open the hub on the Pi (comma list)
+      OVERLAY_BASE: ${OVERLAY_BASE:-}   # address of the hub as OBS sees it
+      OBS_SOUND_TRACKS: ${OBS_SOUND_TRACKS:-4}   # OBS audio tracks for Void's sounds (comma list)
+    extra_hosts:
+      - "host.docker.internal:host-gateway"   # lets the hub reach OBS running on this PC
+    volumes:
+      - ./sounds:/app/public/sounds:ro          # your own sound files
+    ports:
+      - "${HUB_BIND:-127.0.0.1:8620}:8620"   # on the PC: only reachable from the PC. On the Pi: home network, guarded by HUB_KEY
+
+  # Nightly database dump to BACKUP_DIR, keeping BACKUP_KEEP_DAYS days.
+  backup:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      PGPASSWORD: ${POSTGRES_PASSWORD}
+      KEEP_DAYS: ${BACKUP_KEEP_DAYS:-30}
+    volumes:
+      - ${BACKUP_DIR:-./backups}:/backups
+    entrypoint:
+      - sh
+      - -c
+      - |
+        while true; do
+          f=/backups/void-$$(date +%F).dump
+          until pg_isready -q -h db -U void; do sleep 2; done   # after a PC restart the database needs a moment
+          if pg_dump -Fc -h db -U void void > "$$f.tmp"; then
+            mv "$$f.tmp" "$$f" && echo "backup written: $$f"
+            find /backups -name 'void-*.dump' -mtime +$$KEEP_DAYS -delete
+            sleep 86400
+          else
+            echo "backup failed, trying again in a minute"; rm -f "$$f.tmp"; sleep 60
+          fi
+        done
+
+  # Optional stats dashboards on http://localhost:3000 — start with:  docker compose --profile stats up -d
+  grafana:
+    profiles: ["stats"]
+    image: grafana/grafana-oss:11.5.2
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:3000:3000"
+    volumes:
+      - grafana:/var/lib/grafana
+
+volumes:
+  pgdata:
+  grafana:

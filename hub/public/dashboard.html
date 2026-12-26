@@ -1,0 +1,212 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Void dashboard</title>
+<link rel="stylesheet" href="/css/ui.css">
+<link rel="stylesheet" href="/css/fonts.css">
+<style>
+  main { display: grid; grid-template-columns: minmax(360px, 1.5fr) minmax(300px, 1fr); gap: 16px; padding: 16px; height: calc(100vh - 58px); }
+  @media (max-width: 1100px) { main { grid-template-columns: 1fr; height: auto; } .left { grid-template-rows: auto 520px; } .talk { max-height: 300px; } }
+  .card { display: flex; flex-direction: column; min-height: 0; }
+  .scroll { overflow: auto; min-height: 0; flex: 1; }
+  #chat { font-family: var(--font-text); font-weight: 500; }
+  #chat .msg { padding: 3px 0; word-wrap: break-word; transition: opacity .4s; }
+  #chat .msg.fading { opacity: 0; }
+  #chat .msg.deleted .text { text-decoration: line-through; color: var(--muted); }
+  #chat .time { color: var(--muted); font-size: 11px; margin-right: 6px; }
+  #chat .name { font-family: var(--font-head); font-weight: 400; letter-spacing: 0.03em; margin-right: 6px; }
+  .tag { font-size: 10px; padding: 0 4px; border-radius: 4px; border: 1px solid var(--line); color: var(--muted); margin-right: 4px; vertical-align: 1px; }
+  .left { display: grid; grid-template-rows: fit-content(42%) minmax(0, 1fr); gap: 16px; min-height: 0; min-width: 0; }
+  .head { display: flex; align-items: center; gap: 8px; }
+  .head button { margin-left: auto; font-size: 12px; padding: 3px 8px; }
+  #talking { padding: 0; margin: 0; }
+  #talking li { list-style: none; margin: 0; padding: 5px 6px; border-bottom: 1px solid var(--line); border-radius: 6px; }
+  #talking li:not(.empty) { display: grid; grid-template-columns: minmax(90px, 170px) minmax(0, 1fr) auto; gap: 10px; align-items: baseline; }
+  #talking .who { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #talking .name { font-family: var(--font-head); letter-spacing: 0.03em; }
+  #talking .last { font-family: var(--font-text); font-weight: 500; font-size: 15px; overflow: hidden; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+  #talking .meta { color: var(--muted); font-size: 12px; }
+  #talking .fresh { animation: fresh 2.5s ease-out; }
+  @keyframes fresh { from { background: rgba(255, 138, 61, 0.38); } to { background: transparent; } }
+  .side { display: grid; grid-template-rows: auto minmax(0, 1fr) minmax(0, 1.2fr); gap: 16px; min-height: 0; }
+  .big { font-size: 28px; font-weight: 600; }
+  #present li, #activity li { list-style: none; padding: 3px 0; border-bottom: 1px solid var(--line); font-size: 13px; }
+  #present, #activity { padding: 0; margin: 0; }
+  .empty { color: var(--muted); font-size: 13px; }
+  .rank-badge svg { vertical-align: -3px; margin-right: 4px; }
+  .act .quote { color: var(--muted); font-style: italic; margin: 2px 0 0 52px; }
+  .act.sub, .act.gift, .act.raid, .act.bits, .act.donation { color: #fff; font-weight: 600; }
+  .act.raid { color: #ffb15c; } .act.first { color: #9fe6ff; }
+</style>
+</head>
+<body>
+<main>
+
+  <div class="left">
+  <section class="card talk">
+    <h2>Who's talking <span class="muted" id="talkingCount"></span></h2>
+    <ul id="talking" class="scroll"></ul>
+  </section>
+  <section class="card">
+    <h2 class="head">Chat <button id="pingToggle" title="A soft ping for every chat message. Only plays here, never in the stream sounds."></button></h2>
+    <div id="chat" class="scroll"><p class="empty" id="chatEmpty">No chat yet. Messages appear here live once Twitch is connected.</p></div>
+  </section>
+  </div>
+
+  <div class="side">
+    <section class="card">
+      <h2>Stream</h2>
+      <div class="big" id="live">offline</div>
+      <div class="muted" id="liveInfo">Viewer count updates every minute while live.</div>
+    </section>
+    <section class="card">
+      <h2>In chat now <span class="muted" id="presentCount"></span></h2>
+      <ul id="present" class="scroll"></ul>
+    </section>
+    <section class="card">
+      <h2 style="display:flex;align-items:center;gap:8px">Activity <button id="soundToggle" style="margin-left:auto;font-size:12px;padding:3px 8px"></button></h2>
+      <ul id="activity" class="scroll"><li class="empty" id="activityEmpty">First-time chatters, follows, subs, gifts, bits, raids and rank-ups show up here.</li></ul>
+    </section>
+  </div>
+</main>
+<script type="module">
+import { shell } from '/js/shell.js';
+import { badgeEl } from '/js/badges.js';
+import { readable } from '/js/names.js';
+import { talkingList } from '/js/talking.js';
+import { audioReady, playSound, unlockAudio } from '/js/sounds.js';
+const { hub, on } = shell('dashboard');
+const $ = id => document.getElementById(id);
+const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+const fmtTime = ts => new Date(ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+
+
+// ---- chat ----
+const chat = $('chat');
+const BADGES = { broadcaster: 'host', moderator: 'mod', vip: 'vip', subscriber: 'sub' };
+function addChat(m, { live } = {}) {
+  $('chatEmpty')?.remove();
+  const stick = chat.scrollTop + chat.clientHeight >= chat.scrollHeight - 30;
+  const row = el('div', 'msg' + (m.deleted ? ' deleted' : ''));
+  row.dataset.id = m.id; row.dataset.ts = Date.parse(m.ts) || Date.now();
+  row.append(el('span', 'time', fmtTime(m.ts)));
+  if (m.tier != null) row.append(badgeEl(m.tier, 15));
+  for (const b of m.badges ?? []) if (BADGES[b]) row.append(el('span', 'tag', BADGES[b]));
+  const name = el('span', 'name', m.name);
+  name.style.color = readable(m.color) ?? '';
+  row.append(name, el('span', 'text', m.text));
+  chat.append(row);
+  while (chat.children.length > 300) chat.firstChild.remove();
+  if (stick || !live) chat.scrollTop = chat.scrollHeight;
+}
+fetch('/api/messages/recent?limit=100&recent=1').then(r => r.json()).then(rows => rows.reverse().forEach(r =>
+  addChat({ id: r.id, ts: r.ts, name: r.display_name || r.login, text: r.text, deleted: r.deleted, tier: r.tier })));
+
+// ---- who's talking: one row per person with their latest message (you and bots left out) ----
+const BOTS = new Set(['streamelements', 'nightbot', 'streamlabs', 'moobot', 'fossabot', 'sery_bot', 'wizebot']);
+let myLogin = null;
+const isViewer = m => m.tier != null && (m.name ?? '').toLowerCase() !== myLogin && !BOTS.has((m.name ?? '').toLowerCase());   // your own messages carry no rank
+const talking = talkingList($('talking'), $('talkingCount'));
+talking.render();
+fetch('/api/messages/recent?limit=300').then(r => r.json()).then(rows => {
+  for (const r of rows.reverse()) { const m = { id: r.id, ts: r.ts, name: r.display_name || r.login, text: r.text, tier: r.tier }; if (!r.deleted && isViewer(m)) talking.add(m, true); }
+  talking.render();
+});
+setInterval(() => talking.render(), 30_000);
+
+// same age limit as the stream chat module: older messages fade out (full history: Stats page / viewer pages)
+let chatMaxAgeMs = 0;
+const loadChatAge = () => fetch('/api/settings').then(r => r.json()).then(s => { chatMaxAgeMs = (s.settings.chatModule?.maxAgeMinutes ?? 0) * 60_000; pruneChat(); }).catch(() => {});
+function pruneChat() {
+  if (!chatMaxAgeMs) return;
+  const cutoff = Date.now() - chatMaxAgeMs;
+  for (const row of [...chat.querySelectorAll('.msg')]) if (Number(row.dataset.ts) < cutoff && !row.classList.contains('fading')) {
+    row.classList.add('fading'); setTimeout(() => { row.remove(); if (!chat.querySelector('.msg') && !$('chatEmpty')) chat.append(Object.assign(el('p', 'empty', 'No recent chat. Older messages are on the Stats page.'), { id: 'chatEmpty' })); }, 400);
+  }
+}
+loadChatAge(); setInterval(pruneChat, 10_000); setInterval(loadChatAge, 60_000);
+
+// ---- activity: only the moments worth noticing, each with a sound for you ----
+const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+const KIND = {
+  first_chat: ['💬', 'first', h => `${h.user} chatted for the first time`],
+  follow: ['💙', 'follow', h => `${h.user} followed`],
+  sub: ['⭐', 'sub', h => h.message ? `${h.user} ${h.message}` : `${h.user} subscribed ${h.prime ? 'with Prime' : `(${h.tierName ?? 'Tier 1'})`}`],
+  resub: ['⭐', 'sub', h => `${h.user} resubscribed${h.prime ? ' with Prime' : ''} · ${plural(h.amount ?? 1, 'month', 'months')}`],
+  gift: ['🎁', 'gift', h => `${h.user} gifted ${plural(h.amount ?? 1, 'sub', 'subs')}${h.amount === 1 && h.message ? ' ' + h.message : ''}`],
+  bits: ['💎', 'bits', h => `${h.user} cheered ${plural(h.amount ?? 0, 'bit', 'bits')}`],
+  raid: ['🚀', 'raid', h => `${h.user} is raiding with ${plural(h.amount ?? 0, 'viewer', 'viewers')}`],
+  donation: ['💚', 'donation', h => `${h.user} donated ${h.amount} ${h.currency ?? ''}`],
+  rankup: ['🕳️', 'rank', h => `${h.user} reached ${h.tierName}`],
+};
+function addActivity(h, ts, top = true) {
+  const k = KIND[h.kind]; if (!k) return;
+  const li = el('li', 'act ' + k[1]);
+  li.append(el('span', 'time muted', fmtTime(ts) + ' '), el('span', 'ico', k[0] + ' '), document.createTextNode(k[2](h) + (h.test ? ' (test)' : '')));
+  if (h.message && ['first_chat', 'resub', 'bits', 'donation'].includes(h.kind)) li.append(el('div', 'quote', `“${h.message}”`));
+  top ? $('activity').prepend(li) : $('activity').append(li);
+  while ($('activity').children.length > 100) $('activity').lastChild.remove();
+  $('activityEmpty')?.remove();
+}
+fetch('/api/events?limit=60&types=highlight').then(r => r.json()).then(rows => rows.forEach(e => addActivity(e.payload, e.ts, false)));
+
+// sounds for you on this screen (separate from the stream sounds); browsers need one click to allow audio
+let soundOn = localStorage.getItem('void.dashSound') !== 'off';
+const soundBtn = $('soundToggle');
+const paintSound = () => { soundBtn.textContent = soundOn ? '🔔 sounds on' : '🔕 sounds off'; soundBtn.classList.toggle('on', soundOn); };
+soundBtn.onclick = () => { soundOn = !soundOn; localStorage.setItem('void.dashSound', soundOn ? 'on' : 'off'); paintSound();
+  if (soundOn) playSound('blip', 0.4); };
+paintSound();
+on('highlight', h => {
+  if (h.kind === 'first_chat' && soundOn && h.sound) clearTimeout(pingTimer);   // the first-message sound replaces the ping
+  addActivity(h, new Date().toISOString());
+  if (soundOn && h.sound) playSound(h.sound.name, h.sound.volume);
+});
+
+// soft ping per chat message, only on this page: it never goes through the hub's stream sound player
+let pingOn = localStorage.getItem('void.chatPing') !== 'off', pingTimer = 0, lastPing = 0;
+const pingBtn = $('pingToggle');
+const paintPing = () => { pingBtn.textContent = !pingOn ? '🔕 ping off' : audioReady() ? '🔔 ping on' : '🔔 click to allow ping'; pingBtn.classList.toggle('on', pingOn && audioReady()); };
+pingBtn.onclick = async () => {
+  if (pingOn && !audioReady()) await unlockAudio();   // first click only allows audio, it doesn't switch the ping off
+  else { pingOn = !pingOn; localStorage.setItem('void.chatPing', pingOn ? 'on' : 'off'); if (pingOn) await unlockAudio(); }
+  if (pingOn) playSound('ping', 0.6);
+  paintPing();
+};
+// browsers stay silent until the page was clicked once: any click will do
+document.addEventListener('click', async e => { if (!pingBtn.contains(e.target)) { await unlockAudio(); paintPing(); } });
+unlockAudio().then(paintPing); paintPing();
+function ping() {
+  if (!pingOn || !audioReady() || Date.now() - lastPing < 600) return;   // a burst of messages gives one ping
+  lastPing = Date.now(); clearTimeout(pingTimer);
+  pingTimer = setTimeout(() => playSound('ping', 0.6), 150);   // short wait, so a first-message sound can replace it
+}
+
+// ---- live events ----
+on('event', ({ event: e }) => {
+  if (e.type === 'channel.chat.message_delete') chat.querySelector(`[data-id="${CSS.escape(e.payload.message_id)}"]`)?.classList.add('deleted');
+  if (e.type === 'channel.chat.message_delete') talking.remove(e.payload.message_id);
+  if (e.type === 'channel.chat.clear_user_messages') talking.clearUser(e.payload.target_user_name);
+});
+
+on('chat', m => { addChat(m, { live: true }); if (isViewer(m)) { talking.add(m); ping(); } });
+
+// ---- stream + who's in chat ----
+on('status', ({ twitch: t }) => {
+  if (t.login && t.login !== myLogin) { myLogin = t.login; talking.clearUser(myLogin); }   // history loaded before Twitch was connected can include you
+  $('live').textContent = !t.authorized ? 'Twitch not connected' : t.live ? `LIVE · ${t.viewers ?? 0} viewers` : 'offline';
+  $('live').style.color = t.live ? 'var(--ok)' : '';
+});
+async function loadPresent() {
+  const r = await fetch('/api/viewers/present').then(r => r.json()).catch(() => null);
+  if (!r) return;
+  $('present').replaceChildren(...r.chatters.map(c => { const li = el('li'); li.append(badgeEl(c.tier, 14), document.createTextNode(' ' + (c.display_name || c.login))); return li; }));
+  $('presentCount').textContent = r.chatters.length ? `(${r.chatters.length})` : '';
+  if (!r.chatters.length) $('present').append(el('li', 'empty', r.live ? 'Waiting for the first chatter list (every minute).' : 'Shown while you are live.'));
+}
+loadPresent(); setInterval(loadPresent, 30_000);
+</script>
+</body>
+</html>

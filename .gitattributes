@@ -1,0 +1,7 @@
+# Linux scripts must keep Linux line endings, also when the repository is used on Windows
+* text=auto
+*.sh text eol=lf
+*.sql text eol=lf
+*.yml text eol=lf
+Dockerfile text eol=lf
+*.cmd text eol=crlf

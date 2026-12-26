@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Void overlay (sound player)</title>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: transparent; }
+  #info { font: 13px system-ui, sans-serif; color: #cfc8e6; padding: 12px; }
+  .obs #info { display: none; }
+</style>
+</head>
+<body>
+<p id="info">Stream sound player. Keep it as the "Void overlay" browser source in OBS: follows, subs, raids and other
+sounds play from here on the Stream track. It shows nothing on stream.</p>
+<script type="module">
+import { connect } from '/js/live.js';
+import { playSound } from '/js/sounds.js';
+// Only the OBS copy (?obs=1) plays stream sounds, unless ?sound=1.
+const params = new URLSearchParams(location.search);
+if (params.get('obs') === '1') document.documentElement.classList.add('obs');
+const audible = params.get('obs') === '1' || params.get('sound') === '1';
+connect('overlay', msg => { if (msg.t === 'sound' && audible) playSound(msg.sound, msg.volume); });
+</script>
+</body>
+</html>

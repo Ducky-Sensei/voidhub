@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Void stats</title>
+<link rel="stylesheet" href="/css/ui.css">
+<style>
+  main { padding: 16px; display: grid; gap: 16px; }
+  .top { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+  .top h2 { margin: 0 auto 0 0; }
+  .two { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 16px; }
+  .head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 8px; }
+  .head h2 { margin: 0 auto 0 0; }
+  .tablewrap { overflow-x: auto; }
+  .msg { white-space: pre-wrap; word-break: break-word; }
+  .del { text-decoration: line-through; color: var(--muted); }
+  td.when { white-space: nowrap; color: var(--muted); }
+</style>
+</head>
+<body>
+<main>
+  <div class="top">
+    <h2>Stream stats</h2>
+    <span class="seg" id="range"></span>
+  </div>
+  <div class="tiles" id="tiles"></div>
+
+  <section class="card">
+    <div class="head"><h2 id="chartTitle">Activity</h2><span class="seg" id="metric"></span></div>
+    <div id="chart"></div>
+  </section>
+
+  <div class="two">
+    <section class="card">
+      <h2>Top chatters</h2>
+      <table><thead><tr><th>#</th><th>Viewer</th><th class="num">Messages</th></tr></thead><tbody id="topChat"></tbody></table>
+    </section>
+    <section class="card">
+      <h2>Most mass earned</h2>
+      <table><thead><tr><th>#</th><th>Viewer</th><th class="num">Mass</th></tr></thead><tbody id="topMass"></tbody></table>
+    </section>
+  </div>
+
+  <section class="card">
+    <h2>Streams</h2>
+    <div class="tablewrap"><table>
+      <thead><tr><th>Date</th><th>Title</th><th>Category</th><th class="num">Length</th><th class="num">Peak</th><th class="num">Avg</th><th class="num">In chat</th><th class="num">Chatters</th><th class="num">Messages</th><th class="num">Follows</th></tr></thead>
+      <tbody id="streams"></tbody>
+    </table></div>
+    <p class="muted" id="noStreams" hidden>No streams in this period yet. Streams are recorded while the hub runs and you're live.</p>
+  </section>
+
+  <section class="card">
+    <div class="head"><h2>Search all chat</h2><input id="q" placeholder="word, phrase or name…" autocomplete="off" style="min-width:240px"></div>
+    <div class="tablewrap"><table><tbody id="results"></tbody></table></div>
+    <p class="muted" id="resultInfo"></p>
+  </section>
+</main>
+<script type="module">
+import { shell } from '/js/shell.js';
+import { badgeEl } from '/js/badges.js';
+import { barChart } from '/js/charts.js';
+shell('stats');
+const $ = id => document.getElementById(id);
+const fmt = n => n == null ? '–' : Number(n).toLocaleString();
+const td = (text, cls) => { const c = document.createElement('td'); if (text != null) c.textContent = text; if (cls) c.className = cls; return c; };
+const dur = m => m >= 60 ? `${Math.floor(m / 60)} h ${String(Math.round(m % 60)).padStart(2, '0')}` : `${Math.round(m)} min`;
+const when = ts => new Date(ts).toLocaleString([], { dateStyle: 'short', timeStyle: 'short' });
+/** viewer name with badge, linking to their page */
+function who(v) {
+  const a = document.createElement('a'); a.className = 'who'; a.href = '/viewer?login=' + encodeURIComponent(v.login);
+  a.append(badgeEl(v.tier, 16), document.createTextNode(v.display_name || v.login)); return a;
+}
+
+let days = Number(localStorage.getItem('stats.days') ?? 30), metric = 'messages', data = null;
+const RANGES = [[7, '7 days'], [30, '30 days'], [90, '90 days'], [365, '1 year'], [0, 'All time']];
+const METRICS = [['messages', 'Messages', 'messages'], ['chatters', 'Chatters', 'chatters'], ['follows', 'Follows', 'follows'], ['peak', 'Peak viewers', 'viewers']];
+function seg(host, items, current, onPick) {
+  host.replaceChildren(...items.map(([v, label]) => { const b = document.createElement('button'); b.textContent = label; if (v === current) b.className = 'on'; b.onclick = () => onPick(v); return b; }));
+}
+
+function drawChart() {
+  seg($('metric'), METRICS, metric, m => { metric = m; drawChart(); });
+  const [, label, unit] = METRICS.find(m => m[0] === metric);
+  $('chartTitle').textContent = `${label} per ${data.bucket}`;
+  barChart($('chart'), data.series.map(s => ({ label: data.bucket === 'week' ? 'week of ' + s.t : s.t, value: s[metric], unit })), { label: `${label} per ${data.bucket}` });
+}
+
+async function load() {
+  seg($('range'), RANGES, days, d => { days = d; try { localStorage.setItem('stats.days', d); } catch {} load(); });
+  data = await fetch('/api/stats/overview?days=' + days).then(r => r.json());
+  const t = data.totals, h = data.highlights, n = k => h[k]?.n ?? 0;
+  const tiles = [
+    [t.streams, 'streams'], [t.hours, 'hours live'], [t.peakViewers, 'peak viewers'], [t.avgViewers, 'avg viewers'],
+    [t.messages, 'chat messages'], [t.chatters, 'chatters'], [t.newViewers, 'new viewers'], [n('follow'), 'follows'],
+    [n('sub') + n('resub'), 'subs'], [h.gift?.amount ?? 0, 'gifted subs'], [h.bits?.amount ?? 0, 'bits'],
+    [h.donation ? '€' + (h.donation.amount).toFixed(2) : '€0', 'tipped'], [n('raid'), 'raids'], [n('rankup'), 'rank-ups'], [t.allViewers, 'viewers known'],
+  ];
+  $('tiles').replaceChildren(...tiles.map(([v, l]) => { const d = document.createElement('div'); d.className = 'tile';
+    d.append(Object.assign(document.createElement('b'), { textContent: typeof v === 'string' ? v : fmt(v) }), Object.assign(document.createElement('small'), { textContent: l })); return d; }));
+  drawChart();
+  const list = (host, rows) => host.replaceChildren(...rows.map((v, i) => { const tr = document.createElement('tr'); const c = td(); c.append(who(v)); tr.append(td(i + 1), c, td(fmt(v.n), 'num')); return tr; }));
+  list($('topChat'), data.topChatters); list($('topMass'), data.topMass);
+  $('streams').replaceChildren(...data.streams.map(s => {
+    const tr = document.createElement('tr');
+    const mins = ((s.ended_at ? new Date(s.ended_at) : new Date()) - new Date(s.started_at)) / 60000;
+    tr.append(td(when(s.started_at), 'when'), td(s.title ?? ''), td(s.category ?? ''), td(s.ended_at ? dur(mins) : 'live', 'num'),
+      td(fmt(s.peak), 'num'), td(fmt(s.avg), 'num'), td(fmt(s.present), 'num'), td(fmt(s.chatters), 'num'), td(fmt(s.messages), 'num'), td(fmt(s.follows), 'num'));
+    return tr;
+  }));
+  $('noStreams').hidden = data.streams.length > 0;
+}
+
+async function search() {
+  const q = $('q').value.trim();
+  if (!q) { $('results').replaceChildren(); $('resultInfo').textContent = ''; return; }
+  const rows = await fetch('/api/stats/search?q=' + encodeURIComponent(q)).then(r => r.json());
+  $('results').replaceChildren(...rows.map(m => {
+    const tr = document.createElement('tr'); const c = td(); c.append(who(m));
+    tr.append(td(when(m.ts), 'when'), c, td(m.text, 'msg' + (m.deleted ? ' del' : ''))); return tr;
+  }));
+  $('resultInfo').textContent = rows.length ? `${rows.length}${rows.length === 200 ? '+' : ''} messages` : 'Nothing found.';
+}
+let st; $('q').oninput = () => { clearTimeout(st); st = setTimeout(search, 300); };
+let rt; addEventListener('resize', () => { clearTimeout(rt); rt = setTimeout(() => data && drawChart(), 200); });
+load();
+</script>
+</body>
+</html>

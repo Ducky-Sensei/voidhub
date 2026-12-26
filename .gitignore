@@ -1,0 +1,20 @@
+# logins and keys
+.env
+pi.json
+# data: the backups contain bot tokens and viewer data
+backups/
+move/
+*.dump
+# licensed fonts (Aeonik, Blockletter) may not be passed on; without them the chat uses the system font
+*.ttf
+*.otf
+# personal
+branding/
+TWITCH-SETUP.txt
+.claude/
+sounds/*
+!sounds/PUT-SOUNDS-HERE.txt
+# made automatically or old
+node_modules/
+dist/
+_to_delete/

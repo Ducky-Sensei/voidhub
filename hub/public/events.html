@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Void events</title>
+<link rel="stylesheet" href="/css/ui.css">
+<style>
+  main { padding: 16px; }
+  .filters { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 12px; }
+  table { table-layout: fixed; }
+  col.time { width: 190px; }
+  td:first-child { white-space: nowrap; } col.src { width: 70px; } col.type { width: 280px; } col.who { width: 160px; }
+  td.details { font-family: ui-monospace, monospace; font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  tr { cursor: pointer; }
+  tr.open td.details { white-space: pre-wrap; overflow: visible; color: var(--text); }
+  tr.new { animation: flash 1.5s; }
+  @keyframes flash { from { background: rgba(255, 138, 61, 0.18); } to { background: transparent; } }
+  @media (max-width: 800px) { col.type { width: 160px; } col.who { width: 100px; } }
+</style>
+</head>
+<body>
+<main>
+  <div class="filters">
+    <select id="source"><option value="">All sources</option><option>twitch</option><option>obs</option><option>hub</option></select>
+    <input id="type" placeholder="Type starts with… e.g. channel.chat" size="28">
+    <button id="apply">Filter</button>
+    <label class="muted"><input type="checkbox" id="liveOn" checked> live updates</label>
+    <span class="muted" id="count"></span>
+  </div>
+  <table>
+    <colgroup><col class="time"><col class="src"><col class="type"><col class="who"><col></colgroup>
+    <thead><tr><th>Time</th><th>Source</th><th>Type</th><th>Who</th><th>Details (click a row)</th></tr></thead>
+    <tbody id="rows"></tbody>
+  </table>
+  <p><button id="more">Load older</button></p>
+</main>
+<script type="module">
+import { shell, whoOf } from '/js/shell.js';
+const { on } = shell('events');
+const $ = id => document.getElementById(id);
+let oldest = null, filter = { source: '', type: '' };
+
+function row(e, isNew) {
+  const tr = document.createElement('tr');
+  if (isNew) tr.className = 'new';
+  const d = new Date(e.ts);
+  const cells = [d.toLocaleDateString() + ' ' + d.toLocaleTimeString(), e.source, e.type, whoOf(e.payload), JSON.stringify(e.payload, null, 2)];
+  cells.forEach((v, i) => { const td = document.createElement('td'); td.textContent = v; if (i === 4) td.className = 'details'; tr.append(td); });
+  tr.onclick = () => tr.classList.toggle('open');
+  return tr;
+}
+const matches = e => (!filter.source || e.source === filter.source) && (!filter.type || e.type.startsWith(filter.type));
+
+async function load(reset) {
+  if (reset) { $('rows').replaceChildren(); oldest = null; }
+  const q = new URLSearchParams({ limit: 200 });
+  if (filter.source) q.set('source', filter.source);
+  if (filter.type) q.set('type', filter.type);
+  if (oldest) q.set('before', oldest);
+  const rows = await fetch('/api/events?' + q).then(r => r.json());
+  rows.forEach(e => $('rows').append(row(e)));
+  if (rows.length) oldest = rows[rows.length - 1].id;
+  $('more').disabled = rows.length < 200;
+  $('count').textContent = `${$('rows').children.length} shown`;
+}
+$('apply').onclick = () => { filter = { source: $('source').value, type: $('type').value.trim() }; load(true); };
+$('type').onkeydown = e => { if (e.key === 'Enter') $('apply').click(); };
+$('more').onclick = () => load(false);
+on('event', ({ event }) => {
+  if (!$('liveOn').checked || !matches(event)) return;
+  $('rows').prepend(row(event, true));
+  $('count').textContent = `${$('rows').children.length} shown`;
+});
+load(true);
+</script>
+</body>
+</html>

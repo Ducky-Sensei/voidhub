@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Void viewers</title>
+<link rel="stylesheet" href="/css/ui.css">
+<style>
+  main { padding: 16px; display: grid; gap: 16px; }
+  .ranks { display: flex; flex-wrap: wrap; gap: 10px; }
+  .rank { display: flex; align-items: center; gap: 8px; padding: 8px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); }
+  .rank b { display: block; font-weight: 600; }
+  .rank small { color: var(--muted); }
+  .filters { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  td.num { text-align: right; font-variant-numeric: tabular-nums; }
+  th.num { text-align: right; }
+  .rank-badge svg { vertical-align: -4px; margin-right: 6px; }
+  .bar { height: 4px; background: #1d1533; border-radius: 4px; margin-top: 3px; overflow: hidden; }
+  .bar span { display: block; height: 100%; background: var(--accent); }
+</style>
+</head>
+<body>
+<main>
+  <section>
+    <h2>Void ranks</h2>
+    <div class="ranks" id="ranks"></div>
+    <p class="muted" id="earnInfo"></p>
+  </section>
+  <section class="card">
+    <div class="filters">
+      <h2 style="margin:0 auto 0 0">Leaderboard</h2>
+      <input id="q" placeholder="Search viewer…" autocomplete="off">
+    </div>
+    <table>
+      <thead><tr><th>#</th><th>Viewer</th><th>Rank</th><th class="num">Mass</th><th class="num">Watched</th><th class="num">Messages</th><th>First seen</th><th>Last seen</th></tr></thead>
+      <tbody id="rows"></tbody>
+    </table>
+    <p class="muted" id="empty" hidden>No viewers yet. They appear here once they chat or watch while you're live.</p>
+  </section>
+</main>
+<script type="module">
+import { shell } from '/js/shell.js';
+import { badgeEl, badgeSvg } from '/js/badges.js';
+shell('viewers');
+const $ = id => document.getElementById(id);
+const td = (text, cls) => { const c = document.createElement('td'); if (text != null) c.textContent = text; if (cls) c.className = cls; return c; };
+const hours = m => m >= 60 ? `${Math.floor(m / 60)} h ${m % 60} min` : `${m} min`;
+const day = ts => ts ? new Date(ts).toLocaleDateString() : '';
+
+async function load() {
+  const r = await fetch('/api/viewers/leaderboard?q=' + encodeURIComponent($('q').value.trim())).then(r => r.json());
+  $('ranks').replaceChildren(...r.ranks.map((name, i) => {
+    const d = document.createElement('div'); d.className = 'rank';
+    d.innerHTML = badgeSvg(i, 30);
+    const t = document.createElement('div');
+    t.append(Object.assign(document.createElement('b'), { textContent: name }), Object.assign(document.createElement('small'), { textContent: `${r.thresholds[i]}+ mass · ${r.counts[i] ?? 0} viewers` }));
+    d.append(t); return d;
+  }));
+  const e = r.earn;
+  $('earnInfo').textContent = `Earning mass: ${e.watchMinute} per minute watched (while live, chat open), ${e.chat} per chat message (max one every ${r.chatEvery}s), ${e.follow} first follow, ${e.sub} sub/resub, ${e.giftPerSub} per gifted sub, ${e.bitsPer100} per 100 bits, ${e.raid} raid, ${e.redeem} per channel point redeem, ${e.tipPerEuro} per €1 tipped. You (the broadcaster) don't earn. Change it on the Setup page.`;
+  $('rows').replaceChildren(...r.viewers.map((v, i) => {
+    const tr = document.createElement('tr');
+    const rankCell = td(); rankCell.append(badgeEl(v.tier, 18), document.createTextNode(r.ranks[v.tier]));
+    if (v.next) { const bar = document.createElement('div'); bar.className = 'bar'; bar.title = `${v.next.at - v.mass} to ${v.next.name}`;
+      const fill = document.createElement('span'); fill.style.width = Math.round(100 * (v.mass - r.thresholds[v.tier]) / (v.next.at - r.thresholds[v.tier])) + '%'; bar.append(fill); rankCell.append(bar); }
+    const nameCell = td(); const a = document.createElement('a'); a.className = 'who'; a.href = '/viewer?login=' + encodeURIComponent(v.login); a.textContent = v.display_name || v.login; nameCell.append(a);
+    tr.append(td(i + 1), nameCell, rankCell, td(v.mass, 'num'), td(hours(v.watch_minutes), 'num'), td(v.message_count, 'num'), td(day(v.first_seen)), td(day(v.last_seen)));
+    return tr;
+  }));
+  $('empty').hidden = r.viewers.length > 0;
+}
+let t; $('q').oninput = () => { clearTimeout(t); t = setTimeout(load, 250); };
+load();
+</script>
+</body>
+</html>

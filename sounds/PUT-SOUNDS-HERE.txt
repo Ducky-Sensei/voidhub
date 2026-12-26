@@ -1,0 +1,3 @@
+Drop your own sound files here (.mp3, .wav, .ogg, .m4a).
+They show up in the sound dropdowns on the Setup page (reload it after adding files).
+Keep them short (under ~5 seconds) and use sounds you have the rights to stream.

@@ -1,0 +1,315 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Void setup</title>
+<link rel="stylesheet" href="/css/ui.css">
+<style>
+  main { display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: 16px; padding: 16px; align-items: start; }
+  form { display: grid; gap: 8px; }
+  label.check { display: flex; gap: 6px; align-items: center; font-size: 13px; color: var(--muted); }
+  #delResult { white-space: pre-wrap; }
+  .code { font-size: 28px; letter-spacing: 4px; margin: 8px 0; color: var(--accent); }
+  #soundsCard { grid-column: span 2; overflow-x: auto; }
+  @media (max-width: 760px) { #soundsCard { grid-column: auto; } }
+  #soundsCard td .btns { flex-wrap: nowrap; }
+  #soundsCard input[type=range] { width: 120px; }
+</style>
+</head>
+<body>
+<main>
+  <section class="card">
+    <h2>Twitch</h2>
+    <p id="twInfo" class="muted">Loading…</p>
+    <div id="twSetup" hidden>
+      <ol class="muted">
+        <li>Open <a href="https://dev.twitch.tv/console/apps/create" target="_blank" rel="noopener">dev.twitch.tv → Register Your Application</a> (log in with your streaming account).</li>
+        <li>Name: anything unique, e.g. <code>void-hub-yourname</code>.</li>
+        <li>OAuth Redirect URL: <code>https://localhost</code> (Twitch requires one, the hub never uses it).</li>
+        <li>Category: <code>Broadcaster Suite</code>. Client Type: <code>Public</code> or <code>Confidential</code>. Click Create.</li>
+        <li>Click Manage and copy the Client ID. If the app is Confidential, also click "New Secret" and copy it.</li>
+      </ol>
+    </div>
+    <details id="twApp">
+      <summary class="muted">App settings (Client ID / Secret)</summary>
+      <form id="twForm" style="margin-top:8px">
+        <label>Client ID <input id="twId" required autocomplete="off"></label>
+        <label>Client Secret <span class="muted">(only for Confidential apps; Twitch needs it to keep you logged in)</span>
+          <input id="twSecret" type="password" autocomplete="off"></label>
+        <button type="submit">Save</button>
+      </form>
+    </details>
+    <div class="btns" id="twActions" hidden>
+      <button id="twLogin" type="button">Connect Twitch account</button>
+      <button id="twLogout" type="button" class="danger" hidden>Disconnect</button>
+    </div>
+    <div id="twCode" hidden style="margin-top:10px">
+      Open <a id="twCodeLink" target="_blank" rel="noopener"></a>, check it shows this code and approve:
+      <div id="twCodeValue" class="code"></div>
+      <span class="muted">Waiting for your approval… this page updates by itself.</span>
+    </div>
+    <p id="twResult" class="muted"></p>
+    <p class="muted" id="twCommands"></p>
+  </section>
+
+  <section class="card">
+    <h2>StreamElements tips</h2>
+    <p id="seInfo" class="muted">Not set up.</p>
+    <details id="seBox">
+      <summary class="muted">Connect StreamElements</summary>
+      <ol class="muted" style="margin-top:8px">
+        <li>Open <a href="https://streamelements.com/dashboard/account/channels" target="_blank" rel="noopener">StreamElements → Account → Channels</a>.</li>
+        <li>Click "Show secrets" and copy the <b>JWT token</b>. Paste it below. It stays in your local database.</li>
+        <li>In your StreamElements overlay, switch off their own tip alert, so tips aren't announced twice.</li>
+      </ol>
+      <form id="seForm"><label>JWT token <input id="seJwt" type="password" required autocomplete="off"></label><button type="submit">Save</button></form>
+    </details>
+    <p id="seResult" class="muted"></p>
+  </section>
+
+  <section class="card" id="simCard">
+    <h2>Simulate (test only, never saved)</h2>
+    <p class="muted" style="margin-top:0">Fake viewers and events go through the real modules, dashboard and sounds, but aren't stored, so your stats and ranks stay clean.</p>
+    <form id="simChat" class="btns" style="flex-wrap:nowrap">
+      <input id="simText" placeholder="Message from a test viewer…" style="flex:1;min-width:0" autocomplete="off">
+      <select id="simTier" title="Test viewer's Void rank"><option value="">random rank</option></select>
+      <button type="submit">Send</button>
+    </form>
+    <div class="btns" style="margin-top:10px">
+      <button data-sim="first_chat">First-time chat</button><button data-sim="follow">Follow</button><button data-sim="sub">Sub</button>
+      <button data-sim="prime">Prime sub</button><button data-sim="resub">Resub</button><button data-sim="gift">Gift 5 subs</button>
+      <button data-sim="bits">500 bits</button><button data-sim="raid">Raid</button><button data-sim="donation">Donation</button>
+      <button data-sim="rankup">Rank-up</button><select id="simRank" title="Rank for the rank-up test"></select>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>Bots</h2>
+    <p class="muted" style="margin-top:0">Connect the Twitch and Discord bot, and edit commands, keyword replies, timed messages and moderation.</p>
+    <a href="/bots">Open the Bots page</a>
+  </section>
+
+  <section class="card" id="soundsCard">
+    <h2>Sounds &amp; chat module</h2>
+    <form id="setForm">
+      <label>Chat module: hide messages older than (minutes, 0 = never)
+        <input id="chatMaxAge" type="number" min="0" max="1440" step="1"></label>
+      <p class="muted" style="margin:0">Old messages fade out of the stream chat box, and a fresh stream starts with an empty box.</p>
+      <label>Master volume <input id="master" type="range" min="0" max="1" step="0.05"></label>
+      <table>
+        <thead><tr><th>On</th><th>Event</th><th>Sound</th><th>Volume</th><th>Test</th></tr></thead>
+        <tbody id="soundRows"></tbody>
+      </table>
+      <div class="btns"><button type="submit">Save</button><span id="setResult" class="muted"></span></div>
+      <p class="muted" style="margin:0">"Here" plays the sound in this browser. "Stream" plays it in OBS (what viewers hear, on the Stream track).
+        Own sounds: drop .mp3/.wav/.ogg files into <code>void-hub\sounds</code> and reload this page.</p>
+    </form>
+  </section>
+
+  <section class="card" id="ranksCard">
+    <h2>Void ranks</h2>
+    <form id="rankForm">
+      <table>
+        <thead><tr><th>Rank</th><th>Mass needed</th></tr></thead>
+        <tbody id="rankRows"></tbody>
+      </table>
+      <table>
+        <thead><tr><th>Earning</th><th>Mass</th></tr></thead>
+        <tbody id="earnRows"></tbody>
+      </table>
+      <label>Chat earns at most once every (seconds) <input id="chatEvery" type="number" min="0" max="3600" style="width:90px"></label>
+      <label class="check"><input type="checkbox" id="toastRank"> Rank-up pop-ups in the alerts module (OBS)</label>
+      <label class="check"><input type="checkbox" id="chatReplies"> Answer in Twitch chat as your account: !rank, !commands, rank-ups</label>
+      <div class="btns"><button type="submit">Save</button><span id="rankResult" class="muted"></span></div>
+      <p class="muted" style="margin:0">Leaderboard: <a href="/viewers">Viewers</a>.</p>
+    </form>
+  </section>
+
+  <section class="card">
+    <h2>OBS</h2>
+    <p id="obsInfo" class="muted">Not connected.</p>
+    <div class="btns"><button data-add="overlay" title="Plays the stream sounds; shows nothing">Add sound player</button><button data-add="chat">Add chat module</button><button data-add="alerts">Add alerts module</button></div>
+    <p id="obsResult" class="muted"></p>
+    <p class="muted">Adds to the scene that is live in OBS right now. Starting spots: chat on the right, alerts top-centre; the sound player is invisible. Move and resize them freely in OBS afterwards. Each module is one shared source, so adding it to more scenes keeps the same look and history everywhere.</p>
+    <p class="muted">Module options (OBS source → Properties → URL): chat <code>/widgets/chat?n=10&amp;size=20&amp;hideCommands=1</code>, alerts <code>/widgets/alerts?size=28</code>. Preview: <a href="/widgets/alerts?demo=6" target="_blank">alerts demo</a>, <a href="/widgets/chat" target="_blank">chat</a>.</p>
+  </section>
+
+  <section class="card">
+    <h2>Delete a viewer's data</h2>
+    <p class="muted">For data requests. Removes the viewer's chat messages, presence samples, raw events and profile. Only a one-way hash is kept in the deletion log as proof that it happened.</p>
+    <form id="delForm">
+      <label>Twitch username or user ID <input id="delWho" required autocomplete="off" placeholder="e.g. clutchgoblin"></label>
+      <label class="check"><input type="checkbox" id="delOptOut" checked> Also stop recording this viewer in the future</label>
+      <button class="danger" type="submit">Delete data</button>
+    </form>
+    <p id="delResult" class="muted"></p>
+  </section>
+</main>
+<script type="module">
+import { shell } from '/js/shell.js';
+const { on } = shell('setup');
+const $ = id => document.getElementById(id);
+const post = (url, body) => fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body ?? {}) })
+  .then(async r => ({ ok: r.ok, body: await r.json() }));
+
+// ---- Twitch ----
+on('status', ({ twitch: t, obs: o }) => {
+  $('twSetup').hidden = t.configured;
+  if (!t.configured) $('twApp').open = true;
+  $('twApp').querySelector('summary').textContent = 'App settings (Client ID / Secret)' + (t.configured ? (t.hasSecret ? ' · secret saved' : ' · no secret saved') : '');
+  $('twActions').hidden = !t.configured;
+  $('twLogin').hidden = t.authorized && !!t.login;
+  $('twLogout').hidden = !t.authorized;
+  let info = 'Not set up yet: register a Twitch app (steps below).';
+  if (t.configured && !t.authorized) info = t.error || 'App saved. Now connect your Twitch account.';
+  if (t.authorized) {
+    const live = t.live ? `LIVE · ${t.viewers ?? 0} viewers` : 'offline';
+    info = `Logged in as ${t.login ?? '…'}. Live events: ${t.eventsub ? 'connected' : 'connecting…'}. Stream: ${live}.`
+      + (t.failedSubscriptions?.length ? ` Not available: ${t.failedSubscriptions.join(', ')}.` : '')
+      + (t.error ? ` Problem: ${t.error}` : '');
+  }
+  $('twInfo').textContent = info;
+  const p = t.pendingLogin;
+  $('twCode').hidden = !p;
+  if (p) { $('twCodeValue').textContent = p.userCode; $('twCodeLink').textContent = p.uri; $('twCodeLink').href = p.uri; }
+  if (t.authorized && t.login) $('twResult').textContent = '';
+
+  if (!o.configured) $('obsInfo').textContent = 'OBS_URL is not set in .env.';
+  else if (!o.connected) $('obsInfo').textContent = `Not connected: ${o.error || 'waiting'}. In OBS: Tools → WebSocket Server Settings → Enable WebSocket server.`;
+  else $('obsInfo').textContent = `Connected. Scene: ${o.scene}. Streaming: ${o.streaming ? 'yes' : 'no'}. Recording: ${o.recording ? 'yes' : 'no'}.`;
+  document.querySelectorAll('[data-add]').forEach(b => { b.disabled = !o.connected; });
+});
+fetch('/api/twitch/info').then(r => r.json()).then(i => {
+  $('twCommands').textContent = `Chat commands: ${i.commands.join(' ')}. Each viewer gets an answer at most every 30 seconds. Other channel point rewards play the redeem sound.`;
+});
+
+// ---- sounds & chat module ----
+const EVENT_LABELS = { follow: 'Follow', sub: 'Sub / resub', gift: 'Gift subs', cheer: 'Bits', raid: 'Raid', redeem: 'Other channel point redeem', rankup: 'Rank-up', donation: 'Tip (StreamElements)', firstchat: 'First-time chat' };
+const EARN_LABELS = { watchMinute: 'Per minute watched (live, chat open)', chat: 'Per chat message', follow: 'First follow', sub: 'Sub / resub', giftPerSub: 'Per gifted sub (gifter)', bitsPer100: 'Per 100 bits', raid: 'Raid (raider)', redeem: 'Per channel point redeem', tipPerEuro: 'Per €1 tipped (StreamElements)' };
+let rankNames = [];
+let cfg = null;
+async function loadSettings() {
+  const r = await fetch('/api/settings').then(r => r.json());
+  cfg = r.settings; rankNames = r.rankNames;
+  fillRanks(r);
+  $('chatMaxAge').value = cfg.chatModule?.maxAgeMinutes ?? 10;
+  $('master').value = cfg.masterVolume;
+  const options = [...r.builtinSounds.map(s => [s, s]), ...r.soundFiles.map(f => ['file:' + f, '📁 ' + f])];
+  $('soundRows').replaceChildren(...r.soundEvents.map(ev => {
+    const s = cfg.sounds[ev], tr = document.createElement('tr'); tr.dataset.ev = ev;
+    const on = Object.assign(document.createElement('input'), { type: 'checkbox', checked: s.enabled, className: 'on' });
+    const sel = document.createElement('select'); sel.className = 'snd';
+    for (const [v, l] of options) sel.append(Object.assign(document.createElement('option'), { value: v, textContent: l }));
+    sel.value = s.sound;
+    const vol = Object.assign(document.createElement('input'), { type: 'range', min: 0, max: 1, step: 0.05, value: s.volume, className: 'vol' });
+    const here = Object.assign(document.createElement('button'), { type: 'button', textContent: 'Here' });
+    here.onclick = async () => { const { playSound } = await import('/js/sounds.js'); playSound(sel.value, vol.value * $('master').value); };
+    const stream = Object.assign(document.createElement('button'), { type: 'button', textContent: 'Stream' });
+    stream.onclick = async () => { await saveSettings(); post('/api/sounds/test', { event: ev }); };
+    const cells = [on, document.createTextNode(EVENT_LABELS[ev] ?? ev), sel, vol, Object.assign(document.createElement('span'), { className: 'btns' })];
+    cells[4].append(here, stream);
+    for (const c of cells) { const td = document.createElement('td'); td.append(c); tr.append(td); }
+    return tr;
+  }));
+}
+async function saveSettings() {
+  const sounds = {};
+  for (const tr of $('soundRows').children) sounds[tr.dataset.ev] = {
+    enabled: tr.querySelector('.on').checked, sound: tr.querySelector('.snd').value, volume: Number(tr.querySelector('.vol').value) };
+  const body = {
+    chatModule: { maxAgeMinutes: Number($('chatMaxAge').value) }, masterVolume: Number($('master').value), sounds };
+  const r = await fetch('/api/settings', { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+  $('setResult').textContent = r.ok ? 'Saved.' : 'Save failed.';
+  setTimeout(() => { $('setResult').textContent = ''; }, 2500);
+}
+$('setForm').onsubmit = e => { e.preventDefault(); saveSettings(); };
+
+// ---- ranks ----
+const numInput = (value, cls, min = 0) => Object.assign(document.createElement('input'), { type: 'number', min, value, className: cls, style: 'width:100px' });
+const row = (...cells) => { const tr = document.createElement('tr'); for (const c of cells) { const td = document.createElement('td'); td.append(c); tr.append(td); } return tr; };
+async function fillRanks(r) {
+  const { badgeEl } = await import('/js/badges.js');
+  const k = r.settings.ranks;
+  $('rankRows').replaceChildren(...r.rankNames.map((name, i) => {
+    const label = document.createElement('span'); label.append(badgeEl(i, 18), document.createTextNode(' ' + name));
+    const inp = numInput(k.thresholds[i], 'thr'); if (i === 0) inp.disabled = true;
+    return row(label, inp);
+  }));
+  $('earnRows').replaceChildren(...r.earnKeys.map(key => { const tr = row(document.createTextNode(EARN_LABELS[key] ?? key), numInput(k.earn[key], 'earn')); tr.dataset.key = key; return tr; }));
+  $('chatEvery').value = k.chatEvery;
+  $('toastRank').checked = k.toasts.rankUp; $('chatReplies').checked = k.chatReplies;
+}
+$('rankForm').onsubmit = async e => {
+  e.preventDefault();
+  const earn = {};
+  for (const tr of $('earnRows').children) earn[tr.dataset.key] = Number(tr.querySelector('.earn').value);
+  const ranks = { thresholds: [...$('rankRows').querySelectorAll('.thr')].map(i => Number(i.value)), earn,
+    chatEvery: Number($('chatEvery').value), chatReplies: $('chatReplies').checked,
+    toasts: { rankUp: $('toastRank').checked, commands: false } };
+  const res = await fetch('/api/settings', { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ranks }) });
+  $('rankResult').textContent = res.ok ? 'Saved.' : 'Save failed.';
+  if (res.ok) loadSettings();   // shows thresholds as corrected by the hub (always rising)
+  setTimeout(() => { $('rankResult').textContent = ''; }, 2500);
+};
+loadSettings();
+$('twForm').onsubmit = async e => {
+  e.preventDefault();
+  const r = await post('/api/twitch/app', { clientId: $('twId').value.trim(), clientSecret: $('twSecret').value.trim() || undefined });
+  $('twResult').textContent = r.ok ? 'Saved. Now click "Connect Twitch account".' : `Failed: ${r.body.error}`;
+  if (r.ok) { $('twId').value = ''; $('twSecret').value = ''; $('twApp').open = false; }
+};
+$('twLogin').onclick = async () => {
+  const r = await post('/api/twitch/login');
+  if (!r.ok) { $('twResult').textContent = `Failed: ${r.body.error}`; return; }
+  window.open(r.body.uri, '_blank', 'noopener');
+};
+$('twLogout').onclick = async () => { if (confirm('Disconnect Twitch? Live events stop until you connect again.')) await post('/api/twitch/disconnect'); };
+
+// ---- StreamElements ----
+on('status', ({ streamelements: se }) => {
+  if (!se) return;
+  $('seInfo').textContent = !se.configured ? 'Not set up: tips use StreamElements\' own alert until you connect.'
+    : se.subscribed ? `Connected. Tips trigger the Void donation alert.${se.lastTipAt ? ' Last tip: ' + new Date(se.lastTipAt).toLocaleString() : ''}`
+    : se.error ? `Problem: ${se.error}` : 'Connecting…';
+  if (!se.configured) $('seBox').open = true;
+});
+$('seForm').onsubmit = async e => {
+  e.preventDefault();
+  const r = await post('/api/streamelements/token', { jwt: $('seJwt').value });
+  $('seResult').textContent = r.ok ? 'Saved, connecting…' : `Failed: ${r.body.error}`;
+  if (r.ok) { $('seJwt').value = ''; $('seBox').open = false; }
+};
+
+// ---- simulate ----
+fetch('/api/settings').then(r => r.json()).then(r => {
+  for (const sel of [$('simTier'), $('simRank')]) r.rankNames.forEach((n, i) => sel.append(Object.assign(document.createElement('option'), { value: i, textContent: n })));
+  $('simRank').value = 4;
+});
+$('simChat').onsubmit = e => {
+  e.preventDefault();
+  post('/api/simulate/chat', { text: $('simText').value.trim() || undefined, tier: $('simTier').value });
+  $('simText').value = '';
+};
+document.querySelectorAll('[data-sim]').forEach(b => b.onclick = () =>
+  post('/api/simulate/' + b.dataset.sim, b.dataset.sim === 'rankup' ? { tier: $('simRank').value } : {}));
+
+// ---- OBS ----
+document.querySelectorAll('[data-add]').forEach(btn => btn.onclick = async () => {
+  const r = await post('/api/obs/add/' + btn.dataset.add);
+  const b = r.body;
+  $('obsResult').textContent = !r.ok ? `Failed: ${b.error}` : b.created ? `${btn.textContent.replace('Add ', '')} added to "${b.scene}"${b.reused ? ' (reused existing source)' : ''}.` : `Already in "${b.scene}".`;
+});
+
+// ---- deletion ----
+$('delForm').onsubmit = async e => {
+  e.preventDefault();
+  const who = $('delWho').value.trim();
+  if (!who || !confirm(`Permanently delete all stored data for "${who}"? This cannot be undone.`)) return;
+  const r = await post('/api/privacy/delete', { who, optOut: $('delOptOut').checked });
+  $('delResult').textContent = r.ok ? `Deleted: ${JSON.stringify(r.body.deleted)}${r.body.optedOut ? '\nOpted out of future recording.' : ''}` : `Failed: ${r.body.error}`;
+  if (r.ok) $('delWho').value = '';
+};
+</script>
+</body>
+</html>

@@ -1,0 +1,188 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Void viewer</title>
+<link rel="stylesheet" href="/css/ui.css">
+<style>
+  main { padding: 16px; display: grid; gap: 16px; }
+  .hero { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; }
+  .hero h1 { margin: 0; font-size: 24px; }
+  .hero .rank { color: var(--muted); }
+  .hero .actions { margin-left: auto; display: flex; gap: 8px; flex-wrap: wrap; }
+  .bar { height: 6px; background: #1d1533; border-radius: 6px; overflow: hidden; margin-top: 6px; width: 260px; max-width: 100%; }
+  .bar span { display: block; height: 100%; background: var(--accent); }
+  .two { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 16px; }
+  .head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 8px; }
+  .head h2 { margin: 0 auto 0 0; }
+  .tablewrap { overflow-x: auto; max-height: 420px; overflow-y: auto; }
+  .msg { white-space: pre-wrap; word-break: break-word; }
+  .del { text-decoration: line-through; color: var(--muted); }
+  td.when { white-space: nowrap; color: var(--muted); }
+  .reason { display: grid; grid-template-columns: 110px 1fr 70px; align-items: center; gap: 8px; margin: 4px 0; }
+  .reason .track { height: 8px; background: #1d1533; border-radius: 4px; overflow: hidden; }
+  .reason .track span { display: block; height: 100%; background: var(--accent); border-radius: 0 4px 4px 0; }
+  .reason b { text-align: right; font-variant-numeric: tabular-nums; font-weight: 500; }
+  dialog { background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 12px; max-width: 420px; }
+  dialog::backdrop { background: rgba(0, 0, 0, .6); }
+</style>
+</head>
+<body>
+<main>
+  <p class="muted" id="missing" hidden>Viewer not found. <a href="/viewers">Back to viewers</a></p>
+  <div id="page" hidden>
+    <div class="hero card">
+      <span id="badge"></span>
+      <div>
+        <h1 id="name"></h1>
+        <div class="rank" id="rank"></div>
+        <div class="bar" id="bar" hidden><span id="barFill"></span></div>
+      </div>
+      <div class="actions">
+        <a id="twitchCard" target="_blank" rel="noopener"><button>Twitch viewer card</button></a>
+        <button class="danger" id="delete">Delete data…</button>
+      </div>
+    </div>
+    <div class="tiles" id="tiles" style="margin-top:16px"></div>
+
+    <div class="two" style="margin-top:16px">
+      <section class="card"><h2>Mass over time</h2><div id="massChart"></div></section>
+      <section class="card"><h2>How they earned mass</h2><div id="reasons"></div></section>
+    </div>
+
+    <section class="card" style="margin-top:16px">
+      <div class="head"><h2>Chat history</h2><input id="q" placeholder="search their messages…" autocomplete="off" style="min-width:220px"></div>
+      <div class="tablewrap" id="chatWrap"><table><tbody id="chat"></tbody></table></div>
+      <p><button id="older" hidden>Load older</button> <span class="muted" id="chatInfo"></span></p>
+    </section>
+
+    <div class="two" style="margin-top:16px">
+      <section class="card">
+        <h2>Streams</h2>
+        <div class="tablewrap"><table><thead><tr><th>Date</th><th>Title</th><th class="num">Watched</th><th class="num">Messages</th></tr></thead><tbody id="streams"></tbody></table></div>
+        <p class="muted" id="noStreams" hidden>No streams recorded for this viewer yet.</p>
+      </section>
+      <section class="card">
+        <h2>Activity</h2>
+        <div class="tablewrap"><table><tbody id="events"></tbody></table></div>
+        <p class="muted" id="noEvents" hidden>No follows, subs, tips, rank-ups or commands yet.</p>
+      </section>
+    </div>
+  </div>
+</main>
+<dialog id="delDialog">
+  <h2>Delete <span id="delName"></span>?</h2>
+  <p class="muted">Removes all of their chat messages, events, watch time and mass from the hub. This can't be undone.</p>
+  <label><input type="checkbox" id="optOut" checked> Also stop recording them in the future</label>
+  <p class="btns" style="margin-top:14px"><button class="danger" id="delConfirm">Delete</button><button id="delCancel">Cancel</button></p>
+</dialog>
+<script type="module">
+import { shell } from '/js/shell.js';
+import { badgeSvg } from '/js/badges.js';
+import { lineChart } from '/js/charts.js';
+const ui = shell('viewers');
+let channel = 'thegrumpyvoid';
+ui.on('status', s => { if (s.twitch?.login) { channel = s.twitch.login; setCard(); } });
+const setCard = () => { $('twitchCard').href = `https://www.twitch.tv/popout/${channel}/viewercard/${encodeURIComponent(login)}`; };
+const $ = id => document.getElementById(id);
+const fmt = n => n == null ? '–' : Number(n).toLocaleString();
+const td = (text, cls) => { const c = document.createElement('td'); if (text != null) c.textContent = text; if (cls) c.className = cls; return c; };
+const hours = m => m >= 60 ? `${Math.floor(m / 60)} h ${m % 60} min` : `${m} min`;
+const when = ts => new Date(ts).toLocaleString([], { dateStyle: 'short', timeStyle: 'short' });
+const day = ts => ts ? new Date(ts).toLocaleDateString() : '–';
+const login = new URLSearchParams(location.search).get('login') ?? '';
+const REASONS = { watch: 'Watching', chat: 'Chatting', follow: 'Follow', sub: 'Subs', gift: 'Gifted subs', bits: 'Bits', raid: 'Raids', redeem: 'Redeems', tip: 'Tips', manual: 'Manual' };
+
+function describe(e) {
+  const p = e.payload ?? {};
+  if (e.type === 'highlight') {
+    switch (p.kind) {
+      case 'first_chat': return 'First message in chat';
+      case 'follow': return 'Followed';
+      case 'sub': return p.prime ? 'Subscribed with Prime' : `Subscribed (${p.tierName ?? 'Tier 1'})`;
+      case 'resub': return `Resubscribed${p.amount ? `, ${p.amount} months` : ''}`;
+      case 'gift': return `Gifted ${p.amount ?? 1} sub${p.amount === 1 ? '' : 's'}`;
+      case 'bits': return `Cheered ${fmt(p.amount)} bits`;
+      case 'raid': return `Raided with ${fmt(p.amount)} viewers`;
+      case 'donation': return `Tipped ${p.currency === 'EUR' || !p.currency ? '€' : p.currency + ' '}${Number(p.amount ?? 0).toFixed(2)}`;
+      case 'rankup': return `Reached ${p.tierName}`;
+      default: return p.kind;
+    }
+  }
+  if (e.type === 'rank_up') return `Rank up: ${p.from} → ${p.to}`;
+  if (e.type === 'command') return p.cmd === 'hat' ? `Hat: ${p.value}` : p.cmd === 'move' ? `Move: ${p.value}` : `${p.cmd} ${p.value ?? ''}`;
+  if (e.source === 'streamelements') return 'Tip (StreamElements)';
+  return e.type;
+}
+
+async function load() {
+  const r = await fetch('/api/stats/viewer/' + encodeURIComponent(login));
+  if (!r.ok) { $('missing').hidden = false; return; }
+  const d = await r.json(), v = d.viewer, k = d.rank;
+  $('page').hidden = false;
+  document.title = `${v.display_name || v.login} · Void`;
+  $('badge').innerHTML = badgeSvg(k.tier, 64);
+  $('name').textContent = v.display_name || v.login;
+  if (v.isBroadcaster) $('rank').textContent = 'The Void itself (you)';
+  else {
+    $('rank').textContent = `${k.name} · ${fmt(k.mass)} mass` + (k.next ? ` · ${fmt(k.next.at - k.mass)} to ${k.next.name}` : ' · highest rank');
+    if (k.next) {
+      const thr = await fetch('/api/settings').then(r => r.json()).then(s => s.settings.ranks.thresholds).catch(() => null);
+      if (thr) { $('bar').hidden = false; $('barFill').style.width = Math.round(100 * (k.mass - thr[k.tier]) / (k.next.at - thr[k.tier])) + '%'; }
+    }
+  }
+  setCard();
+  const tiles = [[fmt(k.mass), 'mass'], [hours(v.watch_minutes), 'watched live'], [fmt(v.message_count), 'messages'],
+    [fmt(d.streams.length), 'streams attended'], [day(v.first_seen), 'first seen'], [day(v.last_seen), 'last seen']];
+  if (d.chat.deleted) tiles.push([fmt(d.chat.deleted), 'messages deleted by mods']);
+  $('tiles').replaceChildren(...tiles.map(([b, s]) => { const t = document.createElement('div'); t.className = 'tile';
+    t.append(Object.assign(document.createElement('b'), { textContent: b }), Object.assign(document.createElement('small'), { textContent: s })); return t; }));
+
+  lineChart($('massChart'), d.massDaily.map(x => ({ label: x.t, value: x.total, unit: 'mass total' })), { label: 'Mass over time' });
+  const top = Math.max(1, ...d.massByReason.map(x => x.n));
+  $('reasons').replaceChildren(...(d.massByReason.length ? d.massByReason.map(x => {
+    const row = document.createElement('div'); row.className = 'reason';
+    const track = document.createElement('div'); track.className = 'track';
+    const fill = document.createElement('span'); fill.style.width = (100 * x.n / top) + '%'; track.append(fill);
+    row.append(Object.assign(document.createElement('span'), { textContent: REASONS[x.reason] ?? x.reason }), track, Object.assign(document.createElement('b'), { textContent: fmt(x.n) }));
+    return row;
+  }) : [Object.assign(document.createElement('p'), { className: 'muted', textContent: 'No mass earned yet.' })]));
+
+  $('streams').replaceChildren(...d.streams.map(s => { const tr = document.createElement('tr');
+    tr.append(td(when(s.started_at), 'when'), td(s.title ?? ''), td(hours(s.minutes), 'num'), td(fmt(s.messages), 'num')); return tr; }));
+  $('noStreams').hidden = d.streams.length > 0;
+  $('events').replaceChildren(...d.events.map(e => { const tr = document.createElement('tr'); tr.append(td(when(e.ts), 'when'), td(describe(e))); return tr; }));
+  $('noEvents').hidden = d.events.length > 0;
+  $('delName').textContent = v.display_name || v.login;
+  $('delete').hidden = v.isBroadcaster;
+  loadChat(true);
+}
+
+let oldest = null;
+async function loadChat(reset) {
+  if (reset) { oldest = null; $('chat').replaceChildren(); }
+  const p = new URLSearchParams(); const q = $('q').value.trim();
+  if (q) p.set('q', q); if (oldest) p.set('before', oldest);
+  const rows = await fetch(`/api/stats/viewer/${encodeURIComponent(login)}/messages?${p}`).then(r => r.json());
+  $('chat').append(...rows.map(m => { const tr = document.createElement('tr');
+    tr.append(td(when(m.ts), 'when'), td(m.text, 'msg' + (m.deleted ? ' del' : ''))); if (m.deleted) tr.title = 'deleted by a moderator'; return tr; }));
+  if (rows.length) oldest = rows.at(-1).ts;
+  $('older').hidden = rows.length < 100;
+  const shown = $('chat').children.length;
+  $('chatInfo').textContent = shown ? `${shown} message${shown === 1 ? '' : 's'} shown${q ? ` matching "${q}"` : ''}` : (q ? 'Nothing found.' : 'No messages stored.');
+}
+$('older').onclick = () => loadChat(false);
+let st; $('q').oninput = () => { clearTimeout(st); st = setTimeout(() => loadChat(true), 300); };
+
+$('delete').onclick = () => $('delDialog').showModal();
+$('delCancel').onclick = () => $('delDialog').close();
+$('delConfirm').onclick = async () => {
+  const r = await fetch('/api/privacy/delete', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ who: login, optOut: $('optOut').checked }) });
+  $('delDialog').close();
+  if (r.ok) location.href = '/viewers'; else alert('Delete failed: ' + (await r.text()));
+};
+load();
+</script>
+</body>
+</html>
