@@ -5,7 +5,7 @@ the raw event history (Twitch, OBS) and viewer data: chat, logs, ranks, sounds, 
 
 ## Quick start
 
-Double-click **`Start Void.cmd`** before you stream. It finds the hub, starts OBS and puts dashboard, browser, OBS and Discord on the right monitor.
+Double-click **`Start Void.cmd`** before you stream. It finds the hub, starts OBS and arranges four windows on the right monitor: the dashboard, a browser window with StreamElements and the Twitch Stream Manager as tabs, Discord and OBS. The tabs are listed at the top of `arrange-windows.ps1`.
 
 | File | What it does |
 |---|---|
@@ -17,6 +17,8 @@ Double-click **`Start Void.cmd`** before you stream. It finds the hub, starts OB
 
 ## The hub on the Raspberry Pi
 
+- Status of the Pi, its Docker containers and databases: **http://pi-status.local**. Anyone in the home network can look at it; it cannot change anything.
+- Port 80 on the Pi belongs to Caddy (n8n, start page on https://pi.local). `Update Pi.cmd` adds one file, `voidhub.caddy`, to its `sites` folder, so both addresses work without a number. Delete that file and restart Caddy to undo it. The addresses with `:8620` always work.
 - Address: **http://voidhub.local** (opens the dashboard). It runs in Docker in `~/void-hub` on the Pi and starts by itself with the Pi.
 - `pi.json` (made by the move) tells this PC where the hub is. It holds the key that lets this PC in: keep it private.
 - **Who gets in:** only this PC. Start Void introduces it, also when its address changed. For another device, add `ALLOWED_IPS=192.168.1.50` to `~/void-hub/.env` on the Pi and run `docker compose up -d` there.
@@ -51,10 +53,15 @@ Optional Grafana for stats dashboards: `docker compose --profile stats up -d`, t
 2. Optional, for the chat font: put `blockletter.otf`, `aeonik-medium.ttf` and `aeonik-bold.ttf` into `hub/public/fonts/`. They are licensed, so they are not in the repository.
 3. `docker compose up -d --build`, then open http://localhost:8620. To run it on a Raspberry Pi, use `Move to Pi.cmd`.
 
+## Break screen (BRB, AFK)
+
+The Break buttons on the dashboard switch OBS to the scene "Void break": full screen with chat and a timer. The first use creates the scene. "I'm back" returns to the scene from before. Switching to or from that scene in OBS (hotkey, Stream Deck) works too. During a break the hub mutes the microphones set in OBS under Settings > Audio and switches them back on afterwards.
+
 ## Bots (Voidkeeper)
 
 - **Twitch:** its own account, connected by code on the Bots page. Needs `/mod <name>` in your chat to remove links and blocked words. Without it, answers come from your own account.
 - **Discord:** bot token on the Bots page, then the invite link, then "Build server" (layout in `hub/src/discordlayout.ts`). Needs the Server Members and Message Content intents. It never deletes anything.
+- **Ranks in Discord:** members press "Connect Twitch / my rank" in #roles and type the code in Twitch chat (`!link CODE`). They then get the role of their Void rank and sub tier (Orbit, Freefall, Devoured, plus Supporter). Updated at once on a rank-up or sub, otherwise every 10 minutes. `!unlink` or "Disconnect" removes it.
 - **YouTube:** new public videos and shorts of the channel set on the Bots page are posted in Discord #videos (checked every 5 minutes through the public feed, no login). Never unlisted or private ones: each video page is checked before posting, and anything unclear is held back.
 - Tokens are stored in the database (`secrets` table), so backups contain them: keep the backup folder private.
 - Run only one hub at a time. Two hubs with the same bots answer everything twice.

@@ -42,7 +42,7 @@ export const DEFAULTS: BotConfig = {
   enabled: true,
   discordInvite: '',
   commands: [
-    cmd('discord', 'Join the Void between streams: {discord}', { aliases: ['dc'], discord: false }),
+    cmd('discord', 'Join the Void between streams: {discord}', { aliases: ['dc'] }),
     cmd('uptime', 'The Void has been awake for {uptime}.'),
     cmd('team', 'Void plays competitive Wardogs in the GWL league with Widowmaker, a unit of ARACHNE [RCNE].', { aliases: ['gwl', 'arachne'] }),
     cmd('lurk', '{user} drifts into the dark. The Void appreciates a quiet orbit.', { discord: false }),
@@ -85,7 +85,7 @@ const list = (v: unknown, max: number, len: number) => [...new Set((Array.isArra
 const oneOf = <T extends string>(v: unknown, all: readonly T[], fallback: T): T => all.includes(v as T) ? v as T : fallback;
 const commandName = (v: unknown) => str(v, 40).toLowerCase().replace(/^!+/, '').replace(/\s.*$/, '');
 /** Names the hub answers itself; a custom command can't take them over. */
-export const BUILTIN = ['rank', 'commands', 'permit', 'so'];
+export const BUILTIN = ['rank', 'commands', 'link', 'unlink', 'permit', 'so'];
 
 /** Turns whatever the page sent into a valid config. Throws a readable message for real mistakes. */
 export function clean(input: unknown): BotConfig {
@@ -138,6 +138,12 @@ export function clean(input: unknown): BotConfig {
 export async function loadBotConfig(): Promise<void> {
   const saved = await getState<unknown>('bot');
   config = saved ? clean(saved) : structuredClone(DEFAULTS);
+  // once: !discord used to be off in Discord by default
+  if (!await getState('bot.discordCommandOn')) {
+    const c = config.commands.find(x => x.name === 'discord');
+    if (saved && c && !c.discord) { c.discord = true; await setState('bot', config); }
+    await setState('bot.discordCommandOn', true);
+  }
 }
 export async function saveBotConfig(input: unknown): Promise<BotConfig> {
   config = clean(input);

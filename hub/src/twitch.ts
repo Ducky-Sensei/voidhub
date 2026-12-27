@@ -58,18 +58,21 @@ export function chatView(ev: any, ts: string, tier: number | null) {
 export type StreamInfo = { id: string; title: string; game: string; startedAt: string; login: string; name: string; thumbnail: string };
 type BotHooks = {
   say: (message: string) => Promise<boolean>;
+  checkSent: (answer: unknown) => void;
+  sendFailed: (err: Error) => void;
   onChat: (ev: any) => Promise<void>;
   isBot: (userId: string) => boolean;
   onStream: (stream: StreamInfo | null) => Promise<void>;
 };
-let bot: BotHooks = { say: async () => false, onChat: async () => {}, isBot: () => false, onStream: async () => {} };
+let bot: BotHooks = { say: async () => false, checkSent: () => {}, sendFailed: () => {}, onChat: async () => {}, isBot: () => false, onStream: async () => {} };
 export const setBotHooks = (h: BotHooks) => { bot = h; };
 
 /** Send a chat message as the bot account, or as your own account while no bot is connected. */
 export async function sendChat(message: string): Promise<void> {
   const b = twitchStatus.userId;
   if (!b || await bot.say(message)) return;
-  await helix('POST', 'chat/messages', { broadcaster_id: b, sender_id: b, message: message.slice(0, 450) });
+  try { bot.checkSent(await helix('POST', 'chat/messages', { broadcaster_id: b, sender_id: b, message: message.slice(0, 450) })); }
+  catch (err) { bot.sendFailed(err as Error); }
 }
 
 export async function startTwitch(onChange: () => void, logger: (m: string) => void): Promise<void> {
@@ -170,6 +173,20 @@ export async function helix<T = any>(method: string, path: string, body?: unknow
   if (r.status === 401 && !retried) { await refreshToken(); return helix<T>(method, path, body, true); }
   if (!r.ok) throw new Error(`${method} ${path.split('?')[0]}: ${r.status} ${await r.text()}`);
   return (r.status === 204 ? null : await r.json()) as T;
+}
+
+/** Current sub tier ('1000', '2000', '3000') per viewer; viewers without a sub are left out. Null = Twitch did not say (or the channel has no subs yet). */
+export async function subTiers(userIds: string[]): Promise<Map<string, string> | null> {
+  if (!twitchStatus.userId || !userIds.length) return null;
+  const out = new Map<string, string>();
+  try {
+    for (let i = 0; i < userIds.length; i += 100) {
+      const ids = userIds.slice(i, i + 100).map(id => `&user_id=${encodeURIComponent(id)}`).join('');
+      const r = await helix<{ data: { user_id: string; tier: string }[] }>('GET', `subscriptions?broadcaster_id=${twitchStatus.userId}&first=100${ids}`);
+      for (const s of r.data) out.set(s.user_id, s.tier);
+    }
+    return out;
+  } catch { return null; }
 }
 
 // ---------------------------------------------------------------- lifecycle

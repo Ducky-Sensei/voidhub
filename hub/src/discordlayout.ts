@@ -1,7 +1,12 @@
 import { ChannelType, PermissionFlagsBits as P } from 'discord.js';
+import { RANK_NAMES } from './settings.js';
 
 /** What "Build server" creates. Nothing here is ever deleted or renamed by the bot afterwards. */
-export type RoleKey = 'void' | 'mod' | 'supporter' | 'live' | 'videos' | 'events' | 'wardogs' | 'squad';
+export type RoleKey = 'void' | 'mod' | 'supporter' | 'live' | 'videos' | 'events' | 'wardogs' | 'squad' | RankKey | SubKey;
+/** rank0 = Speck … rank6 = Supermassive */
+export type RankKey = `rank${number}`;
+/** Twitch's own tier numbers */
+export type SubKey = 'sub1000' | 'sub2000' | 'sub3000';
 export type RoleDef = { key: RoleKey; name: string; color: number; hoist: boolean; permissions: bigint[]; pick?: { label: string; emoji: string } };
 
 export const EVERYONE = [P.ViewChannel, P.CreateInstantInvite, P.ChangeNickname, P.SendMessages, P.SendMessagesInThreads, P.CreatePublicThreads, P.EmbedLinks,
@@ -10,10 +15,17 @@ const MOD = [P.ViewAuditLog, P.KickMembers, P.BanMembers, P.ModerateMembers, P.M
 /** The invite link asks for exactly this: enough to build and run the server, but not Administrator. */
 export const BOT_PERMISSIONS = [...new Set([...EVERYONE, ...MOD, P.ManageRoles, P.ManageChannels, P.ManageGuild])];
 
+const RANK_COLORS = [0x9a92b8, 0xe4dff5, 0xffa366, 0x9b6bff, 0xc4a5ff, 0xffd36b, 0xff6fb1];
+
 // highest first
 export const ROLES: RoleDef[] = [
   { key: 'void', name: 'The Void', color: 0xff8a3d, hoist: true, permissions: [] },
   { key: 'mod', name: 'Moderator', color: 0x4fd18b, hoist: true, permissions: MOD },
+  // the rank decides the color of the name and the group in the member list
+  ...RANK_NAMES.map((name, i): RoleDef => ({ key: `rank${i}`, name, color: RANK_COLORS[i], hoist: true, permissions: [] })).reverse(),
+  { key: 'sub3000', name: 'Devoured', color: 0xff5470, hoist: false, permissions: [] },
+  { key: 'sub2000', name: 'Freefall', color: 0xff9f5a, hoist: false, permissions: [] },
+  { key: 'sub1000', name: 'Orbit', color: 0x8fb8ff, hoist: false, permissions: [] },
   { key: 'supporter', name: 'Supporter', color: 0xff6fb1, hoist: true, permissions: [] },
   { key: 'wardogs', name: 'Wardogs', color: 0xb48cff, hoist: false, permissions: [], pick: { label: 'Wardogs', emoji: '🎯' } },
   { key: 'squad', name: 'Squad up', color: 0x5ad1ff, hoist: false, permissions: [], pick: { label: 'Squad up', emoji: '🤝' } },

@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pi status</title>
+<style>
+  :root { --bg: #08070f; --panel: #120d22; --line: rgba(160, 120, 255, .22); --text: #e9e4ff; --muted: #9a90c0; --accent: #ff8a3d; --ok: #4fd18b; --bad: #ff6b6b; --warn: #ffc857; }
+  * { box-sizing: border-box; } body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.45 system-ui, sans-serif; }
+  header { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; padding: 14px 20px; border-bottom: 1px solid var(--line); }
+  header strong { letter-spacing: 1px; } nav { display: flex; flex-wrap: wrap; gap: 8px; margin-left: auto; }
+  nav a { color: var(--text); text-decoration: none; border: 1px solid var(--line); border-radius: 8px; padding: 6px 12px; background: #1d1533; }
+  nav a.main { background: var(--accent); border-color: var(--accent); color: #1a0d00; font-weight: 600; } nav a:hover { border-color: var(--accent); }
+  main { max-width: 1200px; margin: 0 auto; padding: 20px; display: grid; gap: 16px; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 16px 18px; min-width: 0; }
+  h1 { font-size: 26px; margin: 0; } h2 { font-size: 16px; margin: 0 0 10px; }
+  .muted { color: var(--muted); } .ok { color: var(--ok); } .bad { color: var(--bad); } .warn { color: var(--warn); }
+  #problems { margin: 8px 0 0; padding-left: 20px; } #problems:empty { display: none; }
+  .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 18px; }
+  .tile b { display: block; font-size: 22px; font-weight: 600; } .bar { height: 5px; border-radius: 3px; background: rgba(255, 255, 255, .1); margin-top: 6px; overflow: hidden; } .bar i { display: block; height: 100%; background: var(--ok); } .bar i.warn { background: var(--warn); } .bar i.bad { background: var(--bad); }
+  .scroll { overflow-x: auto; } table { width: 100%; border-collapse: collapse; font-size: 14px; } th { text-align: left; color: var(--muted); font-weight: 500; } td, th { padding: 7px 14px 7px 0; border-bottom: 1px solid var(--line); vertical-align: top; } tr:last-child td { border-bottom: 0; }
+  td.n { white-space: nowrap; font-variant-numeric: tabular-nums; } td a { color: var(--accent); } .group td { color: var(--muted); padding-top: 14px; border-bottom: 0; font-size: 13px; }
+</style>
+</head>
+<body>
+<header><strong>PI</strong><span class="muted" id="who"></span><nav id="nav"></nav></header>
+<main>
+  <section class="card"><h1 id="head">Loading…</h1><ul id="problems"></ul><div class="muted" id="when" style="margin-top:6px"></div></section>
+  <section class="card"><h2>This Pi</h2><div class="tiles" id="tiles"></div></section>
+  <section class="card"><h2>Docker containers</h2><div class="scroll"><table><thead><tr><th>Name</th><th>State</th><th>Since</th><th>CPU</th><th>Memory</th><th>Open</th></tr></thead><tbody id="boxes"></tbody></table></div></section>
+  <section class="card"><h2>Databases</h2><div class="scroll"><table><thead><tr><th>Name</th><th>State</th><th>Size</th><th>Connections</th><th>Running since</th></tr></thead><tbody id="dbs"></tbody></table></div><p id="backup" style="margin:12px 0 0"></p></section>
+</main>
+<script>
+const $ = id => document.getElementById(id), port = location.port ? ':' + location.port : '', hub = 'http://voidhub.local' + port;
+const el = (tag, cls, ...kids) => { const e = document.createElement(tag); if (cls) e.className = cls; e.append(...kids.filter(k => k != null)); return e; };
+const link = (href, text, cls) => { const a = el('a', cls, text); a.href = href; return a; };
+$('nav').append(link(hub + '/dashboard', 'Void hub', 'main'), link(hub + '/bots', 'Bots'), link(hub + '/stats', 'Stats'), link(hub + '/setup', 'Setup'));
+const size = n => { const u = ['B', 'KB', 'MB', 'GB', 'TB']; let i = 0; while (n >= 1000 && i < 4) { n /= 1024; i++; } return `${n < 10 && i ? n.toFixed(1) : Math.round(n)} ${u[i]}`; };
+const span = s => s < 90 ? 'a moment' : s < 5400 ? `${Math.round(s / 60)} min` : s < 129600 ? `${Math.round(s / 3600)} h` : `${Math.round(s / 86400)} days`;
+const tile = (label, value, note, percent) => { const t = el('div', 'tile', el('span', 'muted', label), el('b', '', value), note ? el('span', 'muted', note) : null);
+  if (percent != null) { const i = el('i', percent >= 90 ? 'bad' : percent >= 75 ? 'warn' : ''); i.style.width = Math.min(100, percent) + '%'; t.append(el('div', 'bar', i)); } return t; };
+const NAMES = { 'void-hub/hub': 'Void hub and bots', 'void-hub/db': 'Void hub database', 'void-hub/backup': 'Void hub daily backup', 'void-hub/door': 'This page and voidhub.local' };
+
+function state(c) {
+  if (c.state === 'running') return c.health === 'unhealthy' ? ['bad', 'running, but not healthy'] : c.health === 'starting' ? ['warn', 'starting'] : ['ok', 'running'];
+  if (c.state === 'restarting') return ['bad', 'keeps restarting'];
+  if (c.state === 'exited') return c.exitCode === 0 || !c.autostart ? ['muted', 'stopped'] : ['bad', `stopped with an error (${c.exitCode})`];
+  return ['warn', c.state];
+}
+function draw(s) {
+  const now = Date.now() / 1000, problems = [], old = now - s.time;
+  if (!s.time) { $('head').textContent = 'No information yet'; $('head').className = 'warn'; $('when').textContent = 'The Pi collects it every few seconds. If this stays, run "Update Pi" on your PC again.'; return; }
+  const y = s.system, m = y.memory, d = y.disk, mp = Math.round(100 * m.used / m.total), dp = Math.round(100 * d.used / d.total);
+  if (old > 90) problems.push(['bad', `The status below is ${span(old)} old: the collector on the Pi has stopped`]);
+  if (!s.docker) problems.push(['bad', 'Docker is not running']);
+  for (const c of s.containers) { const [k, t] = state(c); if (k === 'bad') problems.push([k, `${NAMES[c.project + '/' + c.service] ?? c.name}: ${t}`]); }
+  for (const n of ['hub', 'db', 'backup']) { const c = s.containers.find(c => c.project === 'void-hub' && c.service === n); if (!c || (c.state !== 'running' && state(c)[0] !== 'bad')) problems.push(['bad', `${NAMES['void-hub/' + n]} is not running`]); }
+  for (const b of s.databases) if (b.running && b.answers === false) problems.push(['bad', `Database ${b.container} does not answer`]);
+  if (y.temp >= 80) problems.push(['bad', `Very hot: ${y.temp} °C`]);
+  if (dp >= 90) problems.push(['bad', `Storage is ${dp}% full`]);
+  if (mp >= 92) problems.push(['warn', `Memory is ${mp}% full`]);
+  if (!s.backup) problems.push(['warn', 'No daily backup of the hub yet']); else if (now - s.backup.time > 36 * 3600) problems.push(['bad', `The last hub backup is ${span(now - s.backup.time)} old`]);
+  if (y.rebootNeeded) problems.push(['warn', 'Updates are waiting for a restart of the Pi']);
+  const worst = problems.some(p => p[0] === 'bad') ? 'bad' : problems.length ? 'warn' : 'ok';
+  $('head').textContent = worst === 'ok' ? 'Everything is running' : worst === 'warn' ? 'Running, with a note' : 'Something needs attention'; $('head').className = worst;
+  document.title = (worst === 'bad' ? '⚠ ' : '') + 'Pi status';
+  $('problems').replaceChildren(...problems.map(([k, t]) => el('li', k, t)));
+  $('when').textContent = `Updated ${old < 30 ? 'just now' : span(old) + ' ago'}. Refreshes by itself.`;
+  $('who').textContent = [y.name, y.ip].filter(Boolean).join(' · ');
+  $('tiles').replaceChildren(tile('Processor', y.cpu == null ? '…' : y.cpu + '%', `${y.cores} cores`, y.cpu), tile('Temperature', y.temp == null ? 'unknown' : y.temp + ' °C', null, y.temp == null ? null : y.temp / 85 * 100), tile('Memory', mp + '%', `${size(m.used)} of ${size(m.total)}`, mp),
+    tile('Storage', dp + '%', `${size(d.total - d.used)} free`, dp), tile('Switched on', span(y.uptime), y.model), tile('System', y.os ?? '', s.port80 ? `Port 80: ${s.port80}` : null));
+  let group; const rows = [];
+  for (const c of s.containers) {
+    const g = c.project ?? 'Other'; if (g !== group) { group = g; const r = el('tr', 'group'), t = el('td', '', g); t.colSpan = 6; r.append(t); rows.push(r); }
+    const [k, t] = state(c), run = c.state === 'running', since = Date.parse(run ? c.started : c.finished) / 1000, open = el('td', 'n');
+    if (run) for (const p of c.ports) if (p.local) open.append(el('span', 'muted', `${p.port} (only on the Pi) `)); else open.append(link(`http://${location.hostname}:${p.port}/`, String(p.port)), ' ');
+    rows.push(el('tr', '', el('td', '', NAMES[c.project + '/' + c.service] ?? c.service, el('div', 'muted', c.image)), el('td', k, t, c.restarts ? el('div', 'muted', `restarted ${c.restarts}×`) : null), el('td', 'n', since > 0 ? span(now - since) : ''), el('td', 'n', run ? c.cpu ?? '' : ''), el('td', 'n', run ? c.memory ?? '' : ''), open));
+  }
+  $('boxes').replaceChildren(...rows);
+  $('dbs').replaceChildren(...(s.databases.length ? s.databases.flatMap(b => {
+    const st = !b.running ? ['bad', 'stopped'] : b.answers === false ? ['bad', 'does not answer'] : ['ok', b.answers ? 'answers' : 'running'], kind = `${b.kind} ${b.version ?? ''} in ${b.container}`;
+    return (b.databases?.length ? b.databases : [{ name: b.container }]).map(x => el('tr', '', el('td', '', x.name, el('div', 'muted', kind)), el('td', st[0], st[1]), el('td', 'n', x.size != null ? size(x.size) : ''), el('td', 'n', b.connections ?? ''), el('td', 'n', b.started ? span(now - Date.parse(b.started) / 1000) : '')));
+  }) : [el('tr', '', el('td', 'muted', 'None found.'))]));
+  $('backup').textContent = s.backup ? `Newest hub backup: ${s.backup.file}, ${span(now - s.backup.time)} old, ${size(s.backup.size)}. ${s.backup.count} kept.` : 'No hub backup yet.';
+}
+async function load() {
+  try { draw(await (await fetch('/status.json', { cache: 'no-store' })).json()); }
+  catch { $('head').textContent = 'The Pi does not answer'; $('head').className = 'bad'; $('when').textContent = 'Trying again every 10 seconds.'; }
+}
+load(); setInterval(load, 10000);
+</script>
+</body>
+</html>

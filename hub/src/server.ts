@@ -5,14 +5,15 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { migrate, pool, waitForDb } from './db.js';
 import { loadOptOuts, onEvent } from './events.js';
-import { attach, broadcast, broadcastStatus, status } from './live.js';
+import { attach, broadcast, broadcastStatus, status, openInObs } from './live.js';
 import { playSound } from './commands.js';
 import { deleteViewer } from './privacy.js';
-import { addModuleToCurrentScene, MODULES, startObs, type ModuleKind } from './obs.js';
+import { AWAY_MODES, awayView, endAway, extendAway, setMuteMic, startAway, startAwayScreen } from './away.js';
+import { addModuleToCurrentScene, ensureBreakScene, MODULES, startObs, type ModuleKind } from './obs.js';
 import { chatView, disconnectTwitch, saveAppConfig, startDeviceLogin, startTwitch, twitchStatus } from './twitch.js';
 import { CHAT_COMMANDS } from './chatcommands.js';
 import { BUILTIN_SOUNDS, EARN_KEYS, getSettings, loadSettings, RANK_NAMES, SOUND_EVENTS, soundFiles, updateSettings, type SoundEvent } from './settings.js';
-import { rankFor } from './ranks.js';
+import { adjustMass, rankFor } from './ranks.js';
 import { simulate, SIMULATIONS, type Simulation } from './simulate.js';
 import { saveStreamElementsToken, startStreamElements } from './streamelements.js';
 import { registerStats } from './stats.js';
@@ -22,7 +23,7 @@ import { answer, loadCounts } from './botengine.js';
 import { judge } from './moderation.js';
 import { disconnectBot, onStreamChange, startBotLogin, startTwitchBot, twitchBotStatus } from './twitchbot.js';
 import { checkYoutube, postLatest, startYoutube } from './youtube.js';
-import { buildServer, disconnectDiscord, onStream, postVideo, refresh as refreshDiscord, saveDiscordToken, startDiscord } from './discord.js';
+import { buildServer, createInvite, disconnectDiscord, onStream, postVideo, refresh as refreshDiscord, saveDiscordToken, startDiscord } from './discord.js';
 
 const PUBLIC_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../public');
 const PORT = Number(process.env.PORT ?? 8620);
@@ -47,6 +48,7 @@ for (const page of ['dashboard', 'viewers', 'viewer', 'stats', 'events', 'bots',
 // stream modules for OBS browser sources
 app.get('/widgets/chat', (_req, reply) => reply.sendFile('widget-chat.html'));
 app.get('/widgets/alerts', (_req, reply) => reply.sendFile('widget-alerts.html'));
+app.get('/widgets/away', (_req, reply) => reply.sendFile('widget-away.html'));
 // the extraction counter was removed (2026-12): an OBS source that still points here shows nothing instead of an error
 app.get('/widgets/extracts', (_req, reply) => reply.type('text/html').send('<!doctype html><title>removed</title>'));
 app.get('/', (_req, reply) => reply.redirect('/dashboard'));
@@ -54,10 +56,11 @@ app.get('/control', (_req, reply) => reply.redirect('/dashboard'));
 app.get('/auth/twitch/start', (_req, reply) => reply.redirect('/setup'));
 
 // ---- live channel ----
-app.get('/live', { websocket: true }, (socket, req) => attach(socket, (req.query as Record<string, unknown>).role, log));
+app.get('/live', { websocket: true }, (socket, req) => attach(socket, (req.query as Record<string, unknown>).role, log, (req.query as Record<string, unknown>).page));
 onEvent(event => broadcast({ t: 'event', event }, ['control']));
 setInterval(broadcastStatus, 5000).unref();
-startObs(broadcastStatus, log);
+await startAwayScreen(log);
+startObs(broadcastStatus, log, openInObs);
 onStreamChange(onStream);
 await startDiscord(broadcastStatus, log);
 await startTwitchBot(broadcastStatus, log);
@@ -133,6 +136,13 @@ app.get('/api/viewers/leaderboard', async req => {
   };
 });
 
+// Give or take mass by hand (Viewers page → viewer). body: { login, amount (negative = take), announce? }
+app.post('/api/viewers/mass', async (req, reply) => {
+  const b = (req.body ?? {}) as { login?: unknown; amount?: unknown; announce?: unknown };
+  try { return await adjustMass(String(b.login ?? ''), Number(b.amount), b.announce === true); }
+  catch (err) { return reply.code(400).send({ error: (err as Error).message }); }
+});
+
 // Who is in chat now: the latest chatter sample, if it is fresh (taken while live).
 app.get('/api/viewers/present', async () => {
   const r = await pool.query(
@@ -181,6 +191,19 @@ app.post('/api/obs/add-overlay', async (_req, reply) => {
   try { return await addModuleToCurrentScene('overlay'); }
   catch (err) { return reply.code(409).send({ error: (err as Error).message }); }
 });
+
+// ---- break screen (away.ts) ----
+app.get('/api/widgets/away', async () => awayView());
+app.get('/api/away/modes', async () => AWAY_MODES);
+const away = (path: string, fn: (b: Record<string, unknown>) => Promise<unknown>) => app.post(path, async (req, reply) => {
+  try { await fn((req.body ?? {}) as Record<string, unknown>); return { ok: true }; }
+  catch (err) { return reply.code(409).send({ error: (err as Error).message }); }
+});
+away('/api/away/start', b => startAway(b));
+away('/api/away/back', () => endAway());
+away('/api/away/extend', b => extendAway(b.minutes));
+away('/api/away/mute-mic', b => setMuteMic(b.on === true));
+away('/api/away/scene', () => ensureBreakScene());
 
 // ---- Twitch setup + login ----
 app.get('/api/twitch/info', async () => ({ commands: CHAT_COMMANDS }));
@@ -251,6 +274,7 @@ app.post('/api/bots/discord/token', async (req, reply) => attempt(reply, async (
   await saveDiscordToken(t);
 }));
 app.post('/api/bots/discord/disconnect', async (_req, reply) => attempt(reply, disconnectDiscord));
+app.post('/api/bots/discord/invite', async (_req, reply) => attempt(reply, async () => ({ url: await createInvite() })));
 app.post('/api/bots/discord/build', async (_req, reply) => attempt(reply, async () => ({ did: await buildServer() })));
 
 const shutdown = async () => { await app.close(); await pool.end(); process.exit(0); };

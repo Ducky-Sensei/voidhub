@@ -1,11 +1,13 @@
 # Puts the stream windows in a 2x2 grid on the right-most monitor:
-#   top left: Void dashboard (Firefox)                                         top right: a second Firefox window
-#   bottom left: Discord                                                      bottom right: OBS
+#   top left: Void dashboard (Firefox)              top right: StreamElements + Twitch Stream Manager (Firefox, 2 tabs)
+#   bottom left: Discord                            bottom right: OBS
 # Starts whatever is missing. Run by "Start Void" (as admin, because OBS runs as admin and Windows only
 # lets an admin process move admin windows). Run it again any time to tidy up:  .\arrange-windows.ps1
 # -NoLaunch: only move windows, never start anything (used by the admin task, so Firefox/Discord never run as admin)
 param([int]$WaitSeconds = 45, [switch]$NoLaunch, [string]$HubUrl)
 $ErrorActionPreference = 'Continue'
+# The tabs of the second browser window. Change or add pages here.
+$StreamPages = 'https://streamelements.com/dashboard', 'https://dashboard.twitch.tv/u/thegrumpyvoid/stream-manager'
 if (-not $NoLaunch -and -not $PSBoundParameters.ContainsKey('HubUrl')) { . "$PSScriptRoot\pi\common.ps1"; $HubUrl = Find-Hub 10 }
 
 Add-Type -AssemblyName System.Windows.Forms
@@ -79,44 +81,48 @@ $cells = @{
 }
 Write-Host "  Arranging windows on $($screen.DeviceName) ($($a.Width)x$($a.Height))..."
 
-# --- 1+2. two browser windows: use the Firefox windows that are already open, only open what's missing ---
-# The window showing the dashboard goes top left (otherwise the first one), another one top right.
-# The dashboard is only opened when the hub says it isn't connected, so there's never a second one.
+# --- 1+2. two Firefox windows: the dashboard (top left) and the stream pages (top right) ---
+# Only opens what is missing. A window is recognized by the tab it shows, or remembered from the last time it was
+# opened (so it also works while another tab is in front). Other browser windows are left alone.
+$memory = Join-Path ([IO.Path]::GetTempPath()) 'void-windows.json'
+$known = try { [IO.File]::ReadAllText($memory) | ConvertFrom-Json } catch { $null }
 function Get-BrowserWindows { @(Get-AppWindows firefox | Where-Object { $_.Class -eq 'MozillaWindowClass' }) }
-$wins = Get-BrowserWindows
-if (-not $NoLaunch) {
-  $live = if ($HubUrl) { try { Invoke-RestMethod "$HubUrl/api/live/clients" -TimeoutSec 5 } catch { $null } }
-  $home1 = if ($HubUrl) { "$HubUrl/dashboard" } else { 'about:home' }   # hub unreachable: still open a window
-  $pages = @()
-  if ($live -and $live.control -lt 1) { $pages += $home1 }
-  if ($wins.Count -eq 0) {
-    # no browser yet: one window with the dashboard
-    if ($pages.Count -eq 0) { $pages = @($home1) }
-    Start-Process $firefox -ArgumentList '-new-window', $pages[0]
-    Start-Sleep -Seconds 3
-    foreach ($p in ($pages | Select-Object -Skip 1)) { Start-Process $firefox -ArgumentList '-new-tab', $p; Start-Sleep -Milliseconds 800 }
-    [void](Wait-Window { $w = Get-BrowserWindows; if ($w.Count -ge 1) { $w } } 'Browser')
-  } elseif ($pages.Count -gt 0) {
-    # a browser is open but the dashboard isn't: add it as a tab, no new window
-    foreach ($p in $pages) { Start-Process $firefox -ArgumentList '-new-tab', $p; Start-Sleep -Milliseconds 800 }
-  }
-  $wins = Get-BrowserWindows
-  if ($wins.Count -lt 2) {
-    # only one browser window: open a second one for the top right
-    $before = @($wins | ForEach-Object { $_.Handle })
-    Start-Process $firefox -ArgumentList '-new-window', 'about:home'
-    [void](Wait-Window { $w = Get-BrowserWindows | Where-Object { $before -notcontains $_.Handle }; if ($w) { $w } } 'Second browser window')
-    $wins = Get-BrowserWindows
-  }
+function Find-Browser([string]$title, $handle) {
+  $all = Get-BrowserWindows
+  $w = $all | Where-Object { $handle -and $_.Handle.ToInt64() -eq $handle } | Select-Object -First 1
+  if (-not $w) { $w = $all | Where-Object { $_.Title -match $title } | Select-Object -First 1 }
+  return $w
 }
-# With more than two windows, prefer ones already on the right screen, so a window on your main screen
-# (e.g. work) is only taken when there's nothing else.
-$onScreen = { param($w) $r = New-Object Win+RECT; [void][Win]::GetWindowRect($w.Handle, [ref]$r); $cx = ($r.L + $r.R) / 2; $cx -ge $screen.Bounds.Left -and $cx -lt $screen.Bounds.Right }
-$ranked = @($wins | Sort-Object { if (& $onScreen $_) { 0 } else { 1 } })
-$dash = $ranked | Where-Object { $_.Title -like 'Void dashboard*' } | Select-Object -First 1
-if (-not $dash) { $dash = $ranked | Select-Object -First 1 }
-$other = $ranked | Where-Object { $_.Handle -ne $dash.Handle } | Select-Object -First 1
-if ($wins.Count -gt 2) { Write-Host "  $($wins.Count) browser windows open: using two, the rest stay where they are" }
+# Opens one new window with these pages as tabs and returns it
+function Open-Browser([string[]]$pages, [string]$title, [string]$what) {
+  $before = @(Get-BrowserWindows | ForEach-Object { $_.Handle })
+  Start-Process $firefox -ArgumentList '-new-window', $pages[0]
+  $isNew = { Get-BrowserWindows | Where-Object { $before -notcontains $_.Handle } }
+  $w = Wait-Window { & $isNew | Select-Object -First 1 } $what
+  if (-not $w) { return $null }
+  # Firefox may bring back windows from last time as well: take the one that shows the page
+  for ($n = 0; $n -lt 16; $n++) {
+    $hit = & $isNew | Where-Object { $_.Title -match $title } | Select-Object -First 1
+    if ($hit) { $w = $hit; break }
+    Start-Sleep -Milliseconds 500
+  }
+  foreach ($p in ($pages | Select-Object -Skip 1)) { Start-Process $firefox -ArgumentList '-new-tab', $p; Start-Sleep -Milliseconds 800 }
+  return $w
+}
+$dashTitle = '^Void dashboard'; $streamTitle = 'StreamElements|Stream.?Manager'
+$dash = Find-Browser $dashTitle $known.dash
+$other = Find-Browser $streamTitle $known.stream
+if (-not $NoLaunch) {
+  # the remembered window may still be there while its dashboard tab was closed: the hub knows
+  if ($dash -and $dash.Title -notmatch $dashTitle -and $HubUrl) {
+    $live = try { Invoke-RestMethod "$HubUrl/api/live/clients" -TimeoutSec 5 } catch { $null }
+    if ($live -and $live.control -lt 1) { $dash = $null }
+  }
+  if (-not $dash -and $HubUrl) { $dash = Open-Browser @("$HubUrl/dashboard") $dashTitle 'Dashboard window' }
+  if (-not $other) { $other = Open-Browser $StreamPages $streamTitle 'Stream pages window' }
+  $ids = @{ dash = $(if ($dash) { $dash.Handle.ToInt64() }); stream = $(if ($other) { $other.Handle.ToInt64() }) }
+  [IO.File]::WriteAllText($memory, ($ids | ConvertTo-Json))
+}
 
 # --- 3. OBS (normally started by Start Void already) ---
 $obs = if ($NoLaunch) { Get-AppWindows obs64 | Where-Object { $_.Title -like 'OBS *' } | Select-Object -First 1 } else { Wait-Window { Get-AppWindows obs64 | Where-Object { $_.Title -like 'OBS *' } | Select-Object -First 1 } 'OBS' }

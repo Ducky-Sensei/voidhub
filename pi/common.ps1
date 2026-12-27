@@ -17,7 +17,7 @@ function Find-Hub([int]$Seconds = 0) {
   if (-not $pi) { return 'http://localhost:8620' }
   $until = (Get-Date).AddSeconds($Seconds)
   do {
-    foreach ($u in $pi.url, ($pi.url -replace 'voidhub\.local', $pi.ip)) { if (Send-Hello $u $pi.key) { return $u } }
+    foreach ($u in @($pi.url, 'http://voidhub.local:8620', ($pi.url -replace 'voidhub\.local', $pi.ip), "http://$($pi.ip):8620") | Select-Object -Unique) { if (Send-Hello $u $pi.key) { return $u } }
     if ((Get-Date) -lt $until) { Start-Sleep -Seconds 2 }
   } while ((Get-Date) -lt $until)
   return $null

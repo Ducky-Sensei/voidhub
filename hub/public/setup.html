@@ -129,10 +129,11 @@
   <section class="card">
     <h2>OBS</h2>
     <p id="obsInfo" class="muted">Not connected.</p>
-    <div class="btns"><button data-add="overlay" title="Plays the stream sounds; shows nothing">Add sound player</button><button data-add="chat">Add chat module</button><button data-add="alerts">Add alerts module</button></div>
+    <div class="btns"><button data-add="overlay" title="Plays the stream sounds; shows nothing">Add sound player</button><button data-add="chat">Add chat module</button><button data-add="alerts">Add alerts module</button><button id="breakScene">Create break scene</button></div>
     <p id="obsResult" class="muted"></p>
     <p class="muted">Adds to the scene that is live in OBS right now. Starting spots: chat on the right, alerts top-centre; the sound player is invisible. Move and resize them freely in OBS afterwards. Each module is one shared source, so adding it to more scenes keeps the same look and history everywhere.</p>
-    <p class="muted">Module options (OBS source → Properties → URL): chat <code>/widgets/chat?n=10&amp;size=20&amp;hideCommands=1</code>, alerts <code>/widgets/alerts?size=28</code>. Preview: <a href="/widgets/alerts?demo=6" target="_blank">alerts demo</a>, <a href="/widgets/chat" target="_blank">chat</a>.</p>
+    <p class="muted">Module options (OBS source → Properties → URL): chat <code>/widgets/chat?n=10&amp;size=20&amp;hideCommands=1</code>, alerts <code>/widgets/alerts?size=28</code>. Preview: <a href="/widgets/alerts?demo=6" target="_blank">alerts demo</a>, <a href="/widgets/chat" target="_blank">chat</a>, <a href="/widgets/away?demo=brb" target="_blank">break screen</a>.</p>
+    <p class="muted">The break scene "Void break" is started with the Break buttons on the dashboard, or by switching to it in OBS.</p>
   </section>
 
   <section class="card">
@@ -178,7 +179,7 @@ on('status', ({ twitch: t, obs: o }) => {
   if (!o.configured) $('obsInfo').textContent = 'OBS_URL is not set in .env.';
   else if (!o.connected) $('obsInfo').textContent = `Not connected: ${o.error || 'waiting'}. In OBS: Tools → WebSocket Server Settings → Enable WebSocket server.`;
   else $('obsInfo').textContent = `Connected. Scene: ${o.scene}. Streaming: ${o.streaming ? 'yes' : 'no'}. Recording: ${o.recording ? 'yes' : 'no'}.`;
-  document.querySelectorAll('[data-add]').forEach(b => { b.disabled = !o.connected; });
+  document.querySelectorAll('[data-add], #breakScene').forEach(b => { b.disabled = !o.connected; });
 });
 fetch('/api/twitch/info').then(r => r.json()).then(i => {
   $('twCommands').textContent = `Chat commands: ${i.commands.join(' ')}. Each viewer gets an answer at most every 30 seconds. Other channel point rewards play the redeem sound.`;
@@ -300,6 +301,8 @@ document.querySelectorAll('[data-add]').forEach(btn => btn.onclick = async () =>
   const b = r.body;
   $('obsResult').textContent = !r.ok ? `Failed: ${b.error}` : b.created ? `${btn.textContent.replace('Add ', '')} added to "${b.scene}"${b.reused ? ' (reused existing source)' : ''}.` : `Already in "${b.scene}".`;
 });
+
+$('breakScene').onclick = async () => { const r = await post('/api/away/scene'); $('obsResult').textContent = r.ok ? 'The scene "Void break" is ready in OBS.' : `Failed: ${r.body.error}`; };
 
 // ---- deletion ----
 $('delForm').onsubmit = async e => {

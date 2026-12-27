@@ -47,6 +47,7 @@
     <label id="dcPick" hidden>Server <select id="dcGuild"></select></label>
     <div id="dcBuild" hidden>
       <p id="dcReady" class="muted"></p>
+      <p id="dcRanks" class="muted"></p>
       <button id="dcBuildBtn">Build server</button>
       <p class="muted">Creates roles, channels, rules, role buttons and spam filters. It never deletes anything, and running it again only adds what's missing.</p>
       <ul id="did" class="muted" hidden></ul>
@@ -79,7 +80,8 @@
     <div class="stack">
       <label class="check"><input type="checkbox" id="enabled"> Bots answer and post messages</label>
       <label>Discord invite (used for {discord}) <input type="text" id="invite" placeholder="https://discord.gg/abc123"></label>
-      <p class="muted" style="margin:0">Messages with {discord} are not sent until this is filled in. Create the invite in Discord with "never expires".</p>
+      <p id="inviteInfo" class="muted" style="margin:0"></p>
+      <div class="btns"><button type="button" id="inviteMake">Create the invite for me</button><span id="inviteResult" class="muted"></span></div>
       <label class="check"><input type="checkbox" id="goLive"> Post in Discord when the stream starts</label>
       <input type="text" id="goLiveMessage">
       <label class="check"><input type="checkbox" id="welcome"> Welcome new Discord members</label>
@@ -90,7 +92,7 @@
   <section class="card wide">
     <h2 class="head">Commands <button data-new="commands">Add command</button></h2>
     <p class="muted" style="margin-top:0">Fill-ins: {user} {target} {args} {count} {random:1-100} {uptime} {title} {game} {viewers} {rank} {channel} {discord}. {rank} works on Twitch only.
-      Always there on Twitch: !rank, !commands, and for mods !so name, !permit name.</p>
+      Always there: !rank and !commands. On Twitch also !link and !unlink (connect with Discord), and for mods !so name, !permit name.</p>
     <div id="commands"></div>
   </section>
 
@@ -146,7 +148,8 @@ on('status', ({ twitchBot: b, discord: d, twitch: t, youtube: y }) => {
   if (b.pendingLogin) { $('twLink').textContent = $('twLink').href = b.pendingLogin.uri; $('twCodeValue').textContent = b.pendingLogin.userCode; }
   $('twMod').hidden = !b.connected; $('twMod').className = b.moderator ? 'ok' : 'bad';
   $('twMod').textContent = b.moderator ? 'Is a moderator in your chat.' : `Not a moderator yet: type /mod ${b.login} in your Twitch chat. This updates within a minute.`;
-  $('twErr').textContent = b.error ?? '';
+  $('twErr').textContent = b.error ?? (b.sendError ? `The last chat message was not sent: ${b.sendError}` : '');
+  $('inviteMake').disabled = !d.connected || !d.guild;
 
   $('dcInfo').textContent = !d.configured ? 'Not set up yet.' : d.connected ? `Connected as ${d.botName}${d.guild ? ` in ${d.guild.name} (${d.guild.members} members)` : ''}.` : d.error ? 'Not connected.' : 'Connecting…';
   $('dcForm').hidden = d.connected && d.configured && !d.error; $('dcOut').hidden = !d.configured;
@@ -163,6 +166,8 @@ on('status', ({ twitchBot: b, discord: d, twitch: t, youtube: y }) => {
     $('dcReady').textContent = problems.join(' ') || (d.built ? 'The server is built.' : 'Ready to build.'); $('dcReady').className = problems.length ? 'bad' : 'ok';
     $('dcBuildBtn').disabled = d.building || d.guild.missing.length > 0; $('dcBuildBtn').textContent = d.building ? 'Building…' : d.built ? 'Add what is missing' : 'Build server';
   }
+  $('dcRanks').hidden = !d.built; $('dcRanks').className = d.rankError || !d.ranksReady ? 'bad' : 'muted';
+  $('dcRanks').textContent = d.rankError ?? (d.ranksReady ? `Rank roles are on. ${d.linked} ${d.linked === 1 ? 'person has' : 'people have'} connected Twitch.` : 'New: roles for Void ranks and subs. Press "Add what is missing" to create them.');
   $('dcErr').textContent = d.error ?? '';
 });
 $('twLogin').onclick = async () => { const r = await send('POST', '/api/bots/twitch/login'); if (!r.ok) $('twErr').textContent = r.body.error; };
@@ -214,7 +219,18 @@ const id = v => v, FIELDS = {
   blockedAction: ['moderation.blockedAction'], timeoutSeconds: ['moderation.timeoutSeconds'], capsOn: ['moderation.caps.enabled'], exemptSubs: ['moderation.exemptSubs'] };
 const at = p => { const k = p.split('.'), last = k.pop(); return [k.reduce((o, x) => o[x], cfg), last]; };
 for (const [f, [p, read = id]] of Object.entries(FIELDS)) $(f).addEventListener('input', () => { const [o, k] = at(p); o[k] = $(f).type === 'checkbox' ? $(f).checked : read($(f).value); dirty(); });
-function fill() { for (const [f, [p, , show = id]] of Object.entries(FIELDS)) { const [o, k] = at(p); if ($(f).type === 'checkbox') $(f).checked = o[k]; else $(f).value = show(o[k]); } $('dcGuild').value = cfg.discord.guildId ?? ''; draw(); }
+function inviteInfo() {
+  const none = !cfg.discordInvite; $('inviteInfo').className = none ? 'bad' : 'muted'; $('inviteMake').hidden = !none;
+  $('inviteInfo').textContent = none ? 'No invite yet, so the bots stay silent on !discord and every other message with {discord}.' : 'The bots use this link wherever a message says {discord}.';
+}
+$('invite').addEventListener('input', inviteInfo);
+$('inviteMake').onclick = async () => {
+  if ($('bar').classList.contains('dirty')) { $('inviteResult').textContent = 'Save your other changes first.'; return; }
+  const r = await send('POST', '/api/bots/discord/invite');
+  if (r.ok) { cfg.discordInvite = r.body.url; fill(); }
+  $('inviteResult').textContent = r.ok ? 'Created and saved. Try !discord in chat.' : `Failed: ${r.body.error}`;
+};
+function fill() { inviteInfo(); for (const [f, [p, , show = id]] of Object.entries(FIELDS)) { const [o, k] = at(p); if ($(f).type === 'checkbox') $(f).checked = o[k]; else $(f).value = show(o[k]); } $('dcGuild').value = cfg.discord.guildId ?? ''; draw(); }
 document.querySelectorAll('[data-new]').forEach(b => b.onclick = () => { const k = b.dataset.new; cfg[k].unshift(FRESH[k]()); dirty(); draw(); $(k).querySelector('input[type=text]').focus(); });
 async function save() {
   const r = await send('PUT', '/api/bots', cfg);

@@ -1,5 +1,6 @@
 import { pool } from './db.js';
 import { addOptOut, hashKey } from './events.js';
+import { unlinked, type Ended } from './links.js';
 
 export type DeletionResult = { deleted: Record<string, number>; optedOut: boolean };
 
@@ -22,7 +23,9 @@ export async function deleteViewer(who: string, optOut: boolean, requestedBy: st
     const idArr = [...ids], loginArr = [...logins];
 
     const del = async (sql: string, params: unknown[]) => (await client.query(sql, params)).rowCount ?? 0;
+    const links = (await client.query<Ended>('delete from discord_links where twitch_id = any($1::text[]) returning discord_id, sub_tier', [idArr])).rows;
     const deleted = {
+      discordLinks: links.length,
       messages: await del('delete from messages where user_id = any($1::text[]) or lower(login) = any($2::text[])', [idArr, loginArr]),
       presence: await del('delete from presence_samples where user_id = any($1::text[])', [idArr]),
       mass: await del('delete from mass_ledger where user_id = any($1::text[])', [idArr]),
@@ -37,6 +40,7 @@ export async function deleteViewer(who: string, optOut: boolean, requestedBy: st
       [hashKey(isId ? 'id' : 'login', subject), JSON.stringify(deleted), optOut, requestedBy]);
     await client.query('commit');
     if (optOut) keys.forEach(addOptOut);
+    unlinked(links);
     return { deleted, optedOut: optOut };
   } catch (err) {
     await client.query('rollback');

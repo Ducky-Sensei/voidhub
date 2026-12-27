@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Void break</title>
+<link rel="stylesheet" href="/css/fonts.css">
+<style>
+  /* Full-screen break page for OBS (1920x1080, scales with the source size). Text and timer come from the dashboard.
+     ?demo=1 shows it with a running timer. All motion is opacity/transform only and stops while the scene is not on. */
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #06040c; }
+  html { font-size: calc(100vw / 120); }
+  body { color: #f1edff; font-family: var(--font-text); font-weight: 500; }
+  .sky { position: absolute; inset: 0; background:
+    radial-gradient(ellipse 46% 62% at 32% 46%, rgba(120, 76, 220, .34), transparent 72%),
+    radial-gradient(ellipse 40% 50% at 8% 104%, rgba(255, 138, 61, .13), transparent 70%), linear-gradient(118deg, #0a0614, #130a25 58%, #07040f); }
+  .stars { position: absolute; inset: 0; width: 100%; height: 100%; }
+  .stars.b { animation: twinkle 7s ease-in-out infinite alternate; }
+  .left { position: absolute; left: 0; top: 0; bottom: 0; width: 64%; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; padding: 11rem 5rem 4rem; box-sizing: border-box; }
+  #hole { width: 25rem; height: 25rem; animation: drift 9s ease-in-out infinite alternate; }
+  #hole svg { width: 100%; height: 100%; overflow: visible; display: block; }
+  #hole .spark { transform-origin: 100px 124px; }
+  .z { font-family: var(--font-head); fill: #c9b8ff; opacity: 0; animation: snore 4.5s linear infinite; }
+  .z:nth-of-type(2) { animation-delay: 1.5s; } .z:nth-of-type(3) { animation-delay: 3s; }
+  h1 { font: 400 9rem/1 var(--font-head); letter-spacing: .02em; margin: 1.6rem 0 0; text-wrap: balance;
+    background: linear-gradient(95deg, #ffd28a 5%, #ff8a3d 55%, #ff5e8a 95%); -webkit-background-clip: text; background-clip: text; color: transparent; }
+  h1.long { font-size: 7rem; }
+  #line { font-size: 2.5rem; line-height: 1.3; margin: 1.4rem 0 0; max-width: 62rem; color: #d9d0f0; overflow-wrap: anywhere; }
+  #timer { margin-top: 2.4rem; display: flex; align-items: baseline; gap: 1.6rem; color: #a99fc6; font-size: 2.1rem; }
+  #timer b { font: 400 5.4rem/1 var(--font-head); color: #f1edff; font-variant-numeric: tabular-nums; }
+  #timer b span { display: inline-block; width: .66em; text-align: center; } #timer b .c { width: .34em; }
+  .chat { position: absolute; right: 3.2rem; top: 3.2rem; bottom: 3.2rem; width: 38.5rem; display: flex; flex-direction: column; box-sizing: border-box;
+    background: rgba(8, 5, 18, .62); border: 1px solid rgba(160, 120, 255, .28); border-radius: 1.6rem; overflow: hidden; }
+  .chat h2 { font: 400 2.2rem/1 var(--font-head); letter-spacing: .04em; margin: 0; padding: 1.8rem 2rem 1.5rem; border-bottom: 1px solid rgba(160, 120, 255, .2); display: flex; align-items: baseline; }
+  .room { position: relative; flex: 1; min-height: 0; margin: 0 .8rem .8rem; }
+  .room iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; background: transparent; }
+  #quiet { position: absolute; inset: 0; display: grid; place-items: center; text-align: center; color: #a99fc6; font-size: 2rem; line-height: 1.35; padding: 0 4rem; transition: opacity .4s; }
+  body.off *, body.off iframe { animation-play-state: paused !important; }
+  @keyframes twinkle { from { opacity: .25; } to { opacity: 1; } }
+  @keyframes drift { from { transform: translateY(-.7rem) rotate(-2deg); } to { transform: translateY(.7rem) rotate(2deg); } }
+  @keyframes snore { 0% { opacity: 0; transform: translate(0, 0) scale(.6); } 20% { opacity: 1; } 100% { opacity: 0; transform: translate(24px, -52px) scale(1.25); } }
+</style>
+</head>
+<body>
+<div class="sky"></div>
+<svg class="stars" viewBox="0 0 1920 1080" preserveAspectRatio="xMidYMid slice"></svg>
+<svg class="stars b" viewBox="0 0 1920 1080" preserveAspectRatio="xMidYMid slice"></svg>
+<div class="left">
+  <div id="hole"></div>
+  <h1 id="title"></h1>
+  <p id="line"></p>
+  <div id="timer"></div>
+</div>
+<section class="chat">
+  <h2>Chat</h2>
+  <div class="room"><div id="quiet">Quiet in here.<br>Type something, it shows up right here.</div><iframe id="chat" title="Chat" src="/widgets/chat?n=30&maxAge=60&size=24"></iframe></div>
+</section>
+<script type="module">
+import { connect } from '/js/live.js';
+const $ = id => document.getElementById(id), demo = new URLSearchParams(location.search).get('demo');
+
+// stars: same sky every time
+let seed = 4711; const rnd = () => (seed = seed * 16807 % 2147483647) / 2147483647;
+document.querySelectorAll('.stars').forEach((s, k) => { let out = ''; for (let i = 0; i < (k ? 60 : 170); i++) out += `<circle cx="${(rnd() * 1920).toFixed()}" cy="${(rnd() * 1080).toFixed()}" r="${(rnd() * 1.3 + (k ? 1 : .5)).toFixed(1)}" fill="${rnd() > .85 ? '#c9b8ff' : '#fff'}" opacity="${(.2 + rnd() * .6).toFixed(2)}"/>`; s.innerHTML = out; });
+
+// the Void from the profile picture. asleep: eyes closed (away), otherwise awake
+const EYES = {
+  asleep: '<path d="M72 97Q82 105 92 97M108 97Q118 105 128 97" fill="none" stroke="#e9e4ff" stroke-width="4.4" stroke-linecap="round"/><circle cx="100" cy="117" r="3.6" fill="none" stroke="#ff8a3d" stroke-width="3"/>',
+  awake: '<ellipse cx="82" cy="94" rx="10" ry="12" fill="#e9e4ff"/><ellipse cx="118" cy="94" rx="10" ry="12" fill="#e9e4ff"/><circle cx="84" cy="96" r="4.6" fill="#0a0612"/><circle cx="120" cy="96" r="4.6" fill="#0a0612"/><circle cx="85.6" cy="94.2" r="1.5" fill="#fff"/><circle cx="121.6" cy="94.2" r="1.5" fill="#fff"/><path d="M86 114Q100 125 114 114" fill="none" stroke="#ff8a3d" stroke-width="4" stroke-linecap="round"/>',
+};
+const hole = awake => `<svg viewBox="0 0 200 200"><defs><radialGradient id="h"><stop offset=".35" stop-color="#9b6bff" stop-opacity=".55"/><stop offset="1" stop-color="#9b6bff" stop-opacity="0"/></radialGradient>
+  <linearGradient id="r" x1="0" x2="1"><stop offset="0" stop-color="#ffd28a"/><stop offset=".5" stop-color="#ff8a3d"/><stop offset="1" stop-color="#ff5e8a"/></linearGradient>
+  <radialGradient id="c" cx=".42" cy=".38"><stop offset="0" stop-color="#140a22"/><stop offset=".7" stop-color="#030106"/><stop offset="1" stop-color="#000"/></radialGradient></defs>
+  <circle cx="100" cy="102" r="98" fill="url(#h)"/><path d="M8 124A92 24 0 0 1 192 124" fill="none" stroke="url(#r)" stroke-width="4.5" opacity=".9"/>
+  <circle cx="100" cy="100" r="58" fill="url(#c)" stroke="#d8d2ec" stroke-width="2.6"/>${awake ? EYES.awake : EYES.asleep}
+  <path d="M8 124A92 24 0 0 0 192 124" fill="none" stroke="url(#r)" stroke-width="6" stroke-linecap="round"/>
+  ${awake ? '' : '<text class="z" x="140" y="56" font-size="20">Z</text><text class="z" x="146" y="52" font-size="20">Z</text><text class="z" x="152" y="56" font-size="20">Z</text>'}</svg>`;
+
+const NEUTRAL = { mode: 'brb', title: 'Be right back', line: 'Keep the chat warm. The Void returns shortly.', leftMs: null };
+let view = null, until = null, face = null, wasOn = false;
+// break over: "I'm back" without a timer for the moment the scene still shows, then neutral for the next time
+function update(v) { const ended = wasOn && !v.active; wasOn = v.active; show(v.active ? v : ended || view?.mode === 'back' ? { mode: 'back', title: 'I\'m back', line: 'The Void is awake.', leftMs: null } : NEUTRAL); }
+function show(v) {
+  view = v; until = v.leftMs == null ? null : performance.now() + v.leftMs;
+  $('title').textContent = v.title; $('title').className = v.title.length > 11 ? 'long' : ''; $('line').textContent = v.line;
+  const awake = ['starting', 'ending', 'back'].includes(v.mode); if (awake !== face) { face = awake; $('hole').innerHTML = hole(awake); }
+  tick();
+}
+let last = null;
+function tick() {
+  if (!view) return;
+  const left = until == null ? null : Math.max(0, Math.ceil((until - performance.now()) / 1000));
+  const text = view.mode === 'back' || (view.mode === 'ending' && left == null) ? '' : left == null ? 'soon' : left ? `${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}` : 'now';
+  if (text + view.mode === last) return; last = text + view.mode;
+  const t = $('timer'), start = view.mode === 'starting';
+  if (left) { const b = document.createElement('b'); for (const c of text) b.append(Object.assign(document.createElement('span'), { textContent: c, className: c === ':' ? 'c' : '' })); t.replaceChildren(view.mode === 'ending' ? 'Closing in' : start ? 'Starts in' : 'Back in', b); }
+  else t.textContent = text === '' ? '' : text === 'now' ? (view.mode === 'ending' ? '' : 'Any second now') : start ? 'In a few minutes' : 'Back in a moment';
+}
+setInterval(tick, 250);
+
+// "quiet" hint while the chat box is empty
+setInterval(() => { const list = $('chat').contentDocument?.getElementById('list'); $('quiet').style.opacity = list && !list.children.length ? 1 : 0; }, 500);
+$('quiet').style.opacity = 0;
+
+// no animation work while another scene is on
+addEventListener('obsSourceActiveChanged', e => { document.body.classList.toggle('off', !e.detail.active); if (!e.detail.active && view?.mode === 'back') show(NEUTRAL); });
+
+if (demo) show({ mode: ['brb', 'afk', 'food', 'starting', 'ending'].includes(demo) ? demo : 'brb', leftMs: 299_000, ...(await fetch('/api/away/modes').then(r => r.json()))[['afk', 'food', 'starting', 'ending'].includes(demo) ? demo : 'brb'] });
+const load = () => fetch('/api/widgets/away').then(r => r.json()).then(update).catch(() => {});
+if (!demo) connect('widget', m => { if (m.t === 'away') update(m); }, up => { if (up) load(); });
+</script>
+</body>
+</html>

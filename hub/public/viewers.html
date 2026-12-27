@@ -32,7 +32,7 @@
       <input id="q" placeholder="Search viewer…" autocomplete="off">
     </div>
     <table>
-      <thead><tr><th>#</th><th>Viewer</th><th>Rank</th><th class="num">Mass</th><th class="num">Watched</th><th class="num">Messages</th><th>First seen</th><th>Last seen</th></tr></thead>
+      <thead><tr><th>#</th><th>Viewer</th><th>Rank</th><th class="num">Mass</th><th class="num">Watched</th><th class="num">Messages</th><th>First seen</th><th>Last seen</th><th></th></tr></thead>
       <tbody id="rows"></tbody>
     </table>
     <p class="muted" id="empty" hidden>No viewers yet. They appear here once they chat or watch while you're live.</p>
@@ -64,7 +64,8 @@ async function load() {
     if (v.next) { const bar = document.createElement('div'); bar.className = 'bar'; bar.title = `${v.next.at - v.mass} to ${v.next.name}`;
       const fill = document.createElement('span'); fill.style.width = Math.round(100 * (v.mass - r.thresholds[v.tier]) / (v.next.at - r.thresholds[v.tier])) + '%'; bar.append(fill); rankCell.append(bar); }
     const nameCell = td(); const a = document.createElement('a'); a.className = 'who'; a.href = '/viewer?login=' + encodeURIComponent(v.login); a.textContent = v.display_name || v.login; nameCell.append(a);
-    tr.append(td(i + 1), nameCell, rankCell, td(v.mass, 'num'), td(hours(v.watch_minutes), 'num'), td(v.message_count, 'num'), td(day(v.first_seen)), td(day(v.last_seen)));
+    const giveCell = td(); const give = document.createElement('a'); give.href = a.href + '#mass'; give.textContent = 'Give / take mass'; giveCell.append(give);
+    tr.append(td(i + 1), nameCell, rankCell, td(v.mass, 'num'), td(hours(v.watch_minutes), 'num'), td(v.message_count, 'num'), td(day(v.first_seen)), td(day(v.last_seen)), giveCell);
     return tr;
   }));
   $('empty').hidden = r.viewers.length > 0;

@@ -15,6 +15,7 @@ export function shell(active) {
     a.href = `/${page}`; a.textContent = label; if (page === active) a.className = 'active';
     nav.append(a);
   }
+  if (/^voidhub\.local$/.test(location.hostname)) { const a = document.createElement('a'); a.href = `http://pi-status.local${location.port ? ':' + location.port : ''}/`; a.textContent = 'Pi'; nav.append(a); }
   document.body.prepend(header);
 
   const handlers = {};

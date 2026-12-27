@@ -61,6 +61,34 @@ export async function award(userId: string, login: string, name: string | null, 
   await onRankChange(login, name, after - amount, after);
 }
 
+let massChanged: (login: string) => void = () => {};
+/** Called after mass was given or taken by hand, so the Discord rank follows. */
+export const onMassChanged = (fn: typeof massChanged) => { massChanged = fn; };
+
+/** Give (positive) or take (negative) mass by hand. Never goes below 0. announce: celebrate a rank-up in chat and on stream. */
+export async function adjustMass(login: string, amount: number, announce: boolean): Promise<{ changed: number; rank: Rank }> {
+  if (!Number.isInteger(amount) || amount === 0 || Math.abs(amount) > 10_000_000) throw new Error('enter a whole number between 1 and 10,000,000');
+  const client = await pool.connect();
+  let v: { user_id: string; login: string; display_name: string | null; mass: string } | undefined, before = 0, after = 0;
+  try {
+    await client.query('begin');
+    v = (await client.query('select user_id, login, display_name, mass from viewers where lower(login) = lower($1) order by last_seen desc limit 1 for update', [login])).rows[0];
+    if (!v) throw new Error('viewer not found');
+    if (v.user_id === hooks.broadcasterId()) throw new Error('you are the Void itself: your account has no mass');
+    before = Number(v.mass); after = Math.max(0, before + amount);
+    if (after !== before) {
+      await client.query('update viewers set mass = $2 where user_id = $1', [v.user_id, after]);
+      await client.query(`insert into mass_ledger (user_id, amount, reason, stream_id) values ($1, $2, 'manual', $3)`, [v.user_id, after - before, hooks.streamId()]);
+    }
+    await client.query('commit');
+  } catch (err) { await client.query('rollback'); throw err; } finally { client.release(); }
+  if (after !== before) {
+    if (announce) await onRankChange(v.login, v.display_name, before, after);
+    massChanged(v.login);
+  }
+  return { changed: after - before, rank: rankFor(after) };
+}
+
 const lastChatAward = new Map<string, number>();
 /** Chat earns mass at most once per `chatEvery` seconds per viewer, so spam doesn't pay. */
 export async function awardChat(userId: string, login: string, name: string | null): Promise<void> {

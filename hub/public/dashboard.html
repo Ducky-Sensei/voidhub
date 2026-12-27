@@ -30,7 +30,7 @@
   #talking .meta { color: var(--muted); font-size: 12px; }
   #talking .fresh { animation: fresh 2.5s ease-out; }
   @keyframes fresh { from { background: rgba(255, 138, 61, 0.38); } to { background: transparent; } }
-  .side { display: grid; grid-template-rows: auto minmax(0, 1fr) minmax(0, 1.2fr); gap: 16px; min-height: 0; }
+  .side { display: grid; grid-template-rows: auto auto minmax(60px, 1fr) minmax(90px, 1.2fr); gap: 16px; min-height: 0; }
   .big { font-size: 28px; font-weight: 600; }
   #present li, #activity li { list-style: none; padding: 3px 0; border-bottom: 1px solid var(--line); font-size: 13px; }
   #present, #activity { padding: 0; margin: 0; }
@@ -60,6 +60,15 @@
       <h2>Stream</h2>
       <div class="big" id="live">offline</div>
       <div class="muted" id="liveInfo">Viewer count updates every minute while live.</div>
+    </section>
+    <section class="card" id="breakCard">
+      <h2 class="head">Break <span class="muted" id="breakInfo" role="status"></span></h2>
+      <div id="breakOff">
+        <div class="btns"><button data-away="brb">BRB <small></small></button><button data-away="afk">AFK <small></small></button><button data-away="food">Food <small></small></button><button data-away="starting">Starting soon <small></small></button><button data-away="ending">Ending <small></small></button></div>
+        <input id="awayText" maxlength="120" placeholder="Own text on screen (optional, type before you press)" aria-label="Own text on screen" autocomplete="off" style="margin-top:8px;width:100%;box-sizing:border-box">
+      </div>
+      <div id="breakOn" class="btns" style="margin-top:8px" hidden><button id="awayBack" class="on">I'm back</button><button data-extend="-5">−5 min</button><button data-extend="-1">−1 min</button><button data-extend="1">+1 min</button><button data-extend="5">+5 min</button></div>
+      <label class="muted" style="display:flex;gap:6px;align-items:center;margin-top:8px;font-size:13px"><input type="checkbox" id="awayMute"> Mute my mic during breaks</label>
     </section>
     <section class="card">
       <h2>In chat now <span class="muted" id="presentCount"></span></h2>
@@ -199,6 +208,39 @@ on('status', ({ twitch: t }) => {
   $('live').textContent = !t.authorized ? 'Twitch not connected' : t.live ? `LIVE · ${t.viewers ?? 0} viewers` : 'offline';
   $('live').style.color = t.live ? 'var(--ok)' : '';
 });
+
+// ---- break screen (OBS scene "Void break") ----
+let away = null, awayUntil = null, awayError = '';
+const AWAY = { brb: 'BRB', afk: 'AFK', food: 'Food', starting: 'Starting soon', ending: 'Ending' };
+function paintAway() {
+  const info = $('breakInfo'), left = awayUntil == null ? null : Math.round((awayUntil - performance.now()) / 1000);
+  info.className = awayError || away?.problem ? 'bad' : away?.active && left != null && left < 0 ? 'bad' : 'muted';
+  const clock = s => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+  info.textContent = awayError || (!away ? '' : !away.active ? (away.obs ? '' : 'OBS is not connected')
+    : `${AWAY[away.mode]} is on${left == null ? '' : left >= 0 ? `, ${clock(left)} left` : `, ${clock(-left)} over`}${away.micMuted ? ', mic muted' : ''}${away.problem ? `. Careful: ${away.problem}` : ''}`);
+}
+setInterval(paintAway, 1000);
+on('status', ({ away: a, obs: o }) => {
+  if (!a) return;
+  away = { ...a, obs: o.connected }; awayUntil = a.leftMs == null ? null : performance.now() + a.leftMs;
+  document.querySelectorAll('[data-away]').forEach(b => { const on = a.active && a.mode === b.dataset.away; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); });
+  $('breakOn').hidden = !a.active; $('awayMute').checked = a.muteMic;
+  document.querySelectorAll('#breakCard button').forEach(b => { b.disabled = !o.connected; });
+  paintAway();
+});
+async function awayPost(path, body) {
+  const r = await fetch('/api/away/' + path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body ?? {}) }).then(r => r.json()).catch(() => ({ error: 'the hub does not answer' }));
+  awayError = r.error ? `Failed: ${r.error}` : ''; paintAway(); if (awayError) setTimeout(() => { awayError = ''; paintAway(); }, 6000);
+  return !awayError;
+}
+document.querySelectorAll('[data-away]').forEach(b => { b.onclick = async () => {
+  if (await awayPost('start', { mode: b.dataset.away, text: $('awayText').value })) $('awayText').value = '';
+}; });
+fetch('/api/away/modes').then(r => r.json()).then(modes => { for (const b of document.querySelectorAll('[data-away]')) b.querySelector('small').textContent = `${modes[b.dataset.away].minutes} min`; }).catch(() => {});
+document.querySelectorAll('[data-extend]').forEach(b => { b.onclick = () => awayPost('extend', { minutes: Number(b.dataset.extend) }); });
+$('awayBack').onclick = () => awayPost('back');
+$('awayMute').onchange = e => awayPost('mute-mic', { on: e.target.checked });
+
 async function loadPresent() {
   const r = await fetch('/api/viewers/present').then(r => r.json()).catch(() => null);
   if (!r) return;

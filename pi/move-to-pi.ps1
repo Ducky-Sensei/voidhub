@@ -82,20 +82,20 @@ try {
   Run 'Packing' { & $tar -czf $bundle --exclude 'hub/node_modules' --exclude 'hub/dist' @parts }
   Run 'Copying' { scp $bundle "${Target}:void-hub-bundle.tar.gz" }
   # old code is replaced, data and settings stay
-  Run 'The setup on the Pi' { ssh -t $Target 'umask 077 && mkdir -p ~/void-hub && cd ~/void-hub && rm -rf hub pi move && tar -xzf ~/void-hub-bundle.tar.gz && rm -f ~/void-hub-bundle.tar.gz && chmod -R go+rX hub sounds && bash pi/install.sh' }
+  Run 'The setup on the Pi' { ssh -t $Target 'umask 077 && mkdir -p ~/void-hub && cd ~/void-hub && rm -rf hub pi move && tar --warning=no-unknown-keyword -xzf ~/void-hub-bundle.tar.gz && rm -f ~/void-hub-bundle.tar.gz && chmod -R go+rX hub sounds && bash pi/install.sh' }
 
-  if (-not $Update) {
-    Title 'Opening it from this PC'
-    $found = $null
-    foreach ($u in 'http://voidhub.local', 'http://voidhub.local:8620', "http://$ip", "http://${ip}:8620") { if (Send-Hello $u $key) { $found = $u; break } }
-    if (-not $found) { throw "The hub runs on the Pi, but this PC cannot reach it at $ip. A firewall on the Pi may block it." }
-    $url = $found -replace [regex]::Escape($ip), 'voidhub.local'
-    if ($url -ne $found) { Write-Host '  Windows cannot find voidhub.local yet. Start Void will use the number address until it can.' -ForegroundColor Yellow }
-    Save (Join-Path $root 'pi.json') (@{ ssh = $Target; url = $url; ip = $ip; key = $key } | ConvertTo-Json)
-    $done = $true
-    docker compose stop   # stays off, also after a restart of this PC; the data stays there
-    Good "Your hub is now at $url"
-  }
+  if ($Update) { $key = $pi.key }
+  Title 'Opening it from this PC'
+  $found = $null
+  foreach ($u in 'http://voidhub.local', 'http://voidhub.local:8620', "http://$ip", "http://${ip}:8620") { if (Send-Hello $u $key) { $found = $u; break } }
+  if (-not $found) { throw "The hub runs on the Pi, but this PC cannot reach it at $ip. A firewall on the Pi may block it." }
+  $url = $found -replace [regex]::Escape($ip), 'voidhub.local'
+  if ($url -ne $found) { Write-Host '  Windows cannot find voidhub.local yet. Start Void will use the number address until it can.' -ForegroundColor Yellow }
+  Save (Join-Path $root 'pi.json') (@{ ssh = $Target; url = $url; ip = $ip; key = $key } | ConvertTo-Json)
+  $done = $true
+  if (-not $Update) { docker compose stop }   # stays off, also after a restart of this PC; the data stays there
+  Good "Hub:     $url"
+  Good "Status:  $($url -replace 'voidhub', 'pi-status')"
   if (-not (Test-ObsRule)) {
     Write-Host "`n  The hub on the Pi needs to reach OBS on this PC (port $obsPort). Windows asks for permission once."
     Add-ObsRule $obsPort

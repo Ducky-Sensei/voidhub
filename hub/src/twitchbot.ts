@@ -17,6 +17,8 @@ const SCOPES = ['user:write:chat', 'user:bot', 'user:read:moderated_channels', '
 
 export const twitchBotStatus = {
   connected: false, login: null as string | null, userId: null as string | null, moderator: false, error: null as string | null,
+  /** why the last chat message was not sent; null once one goes through */
+  sendError: null as string | null,
   pendingLogin: null as null | { userCode: string; uri: string },
 };
 let token: Token | null = null;
@@ -120,9 +122,19 @@ const ownLines = new Map<string, number>();   // texts sent from your own accoun
 async function say(message: string): Promise<boolean> {
   const text = message.slice(0, 450);
   if (!twitchBotStatus.connected) { ownLines.set(text, Date.now()); return false; }
-  try { await api('POST', 'chat/messages', { broadcaster_id: twitchStatus.userId, sender_id: twitchBotStatus.userId, message: text }); }
-  catch (err) { log(`bot message failed: ${(err as Error).message}`); }
+  try { checkSent(await api('POST', 'chat/messages', { broadcaster_id: twitchStatus.userId, sender_id: twitchBotStatus.userId, message: text })); }
+  catch (err) { sendFailed(err as Error); }
   return true;   // never repeat it from your account
+}
+/** Twitch can accept a message and still not show it; then it says why. */
+function checkSent(r: any): void {
+  const d = r?.data?.[0];
+  if (d && d.is_sent === false) throw new Error(d.drop_reason?.message ?? 'Twitch did not show the message');
+  if (twitchBotStatus.sendError) { twitchBotStatus.sendError = null; notify(); }
+}
+function sendFailed(err: Error): void {
+  log(`bot message failed: ${err.message}`);
+  twitchBotStatus.sendError = err.message.slice(0, 300); notify();
 }
 function isOwnLine(text: string): boolean {
   for (const [t, at] of ownLines) if (Date.now() - at > 30_000) ownLines.delete(t);
@@ -211,7 +223,7 @@ export const onStreamChange = (fn: (s: StreamInfo | null) => Promise<void>) => {
 /** Call before startTwitch, so nothing from the first seconds is missed. */
 export async function startTwitchBot(onChange: () => void, logger: (m: string) => void): Promise<void> {
   notify = onChange; log = logger;
-  setBotHooks({ say, onChat: ev => onChat(ev).catch(err => log(`bot error: ${(err as Error).message}`)), isBot: id => !!twitchBotStatus.userId && id === twitchBotStatus.userId,
+  setBotHooks({ say, checkSent, sendFailed, onChat: ev => onChat(ev).catch(err => log(`bot error: ${(err as Error).message}`)), isBot: id => !!twitchBotStatus.userId && id === twitchBotStatus.userId,
     onStream: async s => { for (const fn of streamListeners) await fn(s); } });
   onHighlight(thank);
   token = await getSecret<Token>('twitch.bot');

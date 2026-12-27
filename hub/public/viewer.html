@@ -46,6 +46,17 @@
     </div>
     <div class="tiles" id="tiles" style="margin-top:16px"></div>
 
+    <section class="card" id="massCard" style="margin-top:16px">
+      <h2>Give or take mass</h2>
+      <form id="massForm" class="btns" style="align-items:center">
+        <input id="amount" type="number" min="1" max="10000000" step="1" placeholder="Amount" aria-label="Amount of mass" required style="width:140px">
+        <button type="submit" value="1">Give</button><button type="submit" value="-1" class="danger">Take away</button>
+        <button type="button" id="toNext"></button>
+      </form>
+      <p style="margin:10px 0 0"><label><input type="checkbox" id="announce"> Celebrate a rank-up in Twitch chat and on stream</label></p>
+      <p id="massInfo" class="muted" role="status" style="margin:8px 0 0">The rank follows by itself, also in Discord if they connected Twitch.</p>
+    </section>
+
     <div class="two" style="margin-top:16px">
       <section class="card"><h2>Mass over time</h2><div id="massChart"></div></section>
       <section class="card"><h2>How they earned mass</h2><div id="reasons"></div></section>
@@ -92,7 +103,7 @@ const hours = m => m >= 60 ? `${Math.floor(m / 60)} h ${m % 60} min` : `${m} min
 const when = ts => new Date(ts).toLocaleString([], { dateStyle: 'short', timeStyle: 'short' });
 const day = ts => ts ? new Date(ts).toLocaleDateString() : '–';
 const login = new URLSearchParams(location.search).get('login') ?? '';
-const REASONS = { watch: 'Watching', chat: 'Chatting', follow: 'Follow', sub: 'Subs', gift: 'Gifted subs', bits: 'Bits', raid: 'Raids', redeem: 'Redeems', tip: 'Tips', manual: 'Manual' };
+const REASONS = { watch: 'Watching', chat: 'Chatting', follow: 'Follow', sub: 'Subs', gift: 'Gifted subs', bits: 'Bits', raid: 'Raids', redeem: 'Redeems', tip: 'Tips', manual: 'Given by you' };
 
 function describe(e) {
   const p = e.payload ?? {};
@@ -116,6 +127,7 @@ function describe(e) {
   return e.type;
 }
 
+let next = null;
 async function load() {
   const r = await fetch('/api/stats/viewer/' + encodeURIComponent(login));
   if (!r.ok) { $('missing').hidden = false; return; }
@@ -144,7 +156,7 @@ async function load() {
   $('reasons').replaceChildren(...(d.massByReason.length ? d.massByReason.map(x => {
     const row = document.createElement('div'); row.className = 'reason';
     const track = document.createElement('div'); track.className = 'track';
-    const fill = document.createElement('span'); fill.style.width = (100 * x.n / top) + '%'; track.append(fill);
+    const fill = document.createElement('span'); fill.style.width = Math.max(0, 100 * x.n / top) + '%'; track.append(fill);
     row.append(Object.assign(document.createElement('span'), { textContent: REASONS[x.reason] ?? x.reason }), track, Object.assign(document.createElement('b'), { textContent: fmt(x.n) }));
     return row;
   }) : [Object.assign(document.createElement('p'), { className: 'muted', textContent: 'No mass earned yet.' })]));
@@ -155,7 +167,9 @@ async function load() {
   $('events').replaceChildren(...d.events.map(e => { const tr = document.createElement('tr'); tr.append(td(when(e.ts), 'when'), td(describe(e))); return tr; }));
   $('noEvents').hidden = d.events.length > 0;
   $('delName').textContent = v.display_name || v.login;
-  $('delete').hidden = v.isBroadcaster;
+  $('delete').hidden = $('massCard').hidden = v.isBroadcaster;
+  next = k.next && k.next.at - k.mass; $('toNext').hidden = !next; if (next) $('toNext').textContent = `Fill in ${fmt(next)} (up to ${k.next.name})`;
+  if (!focused && location.hash === '#mass' && !v.isBroadcaster) { focused = true; $('amount').focus(); }
   loadChat(true);
 }
 
@@ -174,6 +188,21 @@ async function loadChat(reset) {
 }
 $('older').onclick = () => loadChat(false);
 let st; $('q').oninput = () => { clearTimeout(st); st = setTimeout(() => loadChat(true), 300); };
+
+let focused = false;
+$('toNext').onclick = () => { $('amount').value = next; $('amount').focus(); };
+$('massForm').onsubmit = async e => {
+  e.preventDefault();
+  const sign = Number(e.submitter?.value || 1), buttons = $('massForm').querySelectorAll('button'), info = $('massInfo');
+  buttons.forEach(b => { b.disabled = true; });
+  try {
+    const r = await fetch('/api/viewers/mass', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ login, amount: sign * Number($('amount').value), announce: $('announce').checked }) });
+    const b = await r.json(); if (!r.ok) throw new Error(b.error);
+    info.className = 'ok'; info.textContent = !b.changed ? 'Nothing to take: they have no mass.' : `${b.changed > 0 ? 'Gave' : 'Took'} ${fmt(Math.abs(b.changed))} mass. Now ${fmt(b.rank.mass)}, rank ${b.rank.name}.`;
+    $('amount').value = ''; await load();
+  } catch (err) { info.className = 'bad'; info.textContent = `Not changed: ${err.message}`; }
+  finally { buttons.forEach(b => { b.disabled = false; }); }
+};
 
 $('delete').onclick = () => $('delDialog').showModal();
 $('delCancel').onclick = () => $('delDialog').close();

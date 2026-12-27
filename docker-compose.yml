@@ -38,7 +38,24 @@ services:
     volumes:
       - ./sounds:/app/public/sounds:ro          # your own sound files
     ports:
-      - "${HUB_BIND:-127.0.0.1:8620}:8620"   # on the PC: only reachable from the PC. On the Pi: home network, guarded by HUB_KEY
+      - "${HUB_BIND:-127.0.0.1:8620}:8620"   # only reachable from this machine; on the Pi visitors come through the door
+
+  # Only on the Raspberry Pi: http://pi-status.local shows the status page, http://voidhub.local goes to the hub
+  door:
+    profiles: ["pi"]
+    image: node:22-alpine
+    restart: unless-stopped
+    user: node
+    read_only: true
+    command: ["node", "/door/door.mjs"]
+    environment:
+      HUB_KEY: ${HUB_KEY:-}
+      FRONT_KEY: ${FRONT_KEY:-}
+    volumes:
+      - ./pi/door:/door:ro
+      - ${PI_STATUS_DIR:-/run/pi-status}:/status:ro
+    ports:
+      - "${DOOR_BIND:-127.0.0.1:8630}:8080"
 
   # Nightly database dump to BACKUP_DIR, keeping BACKUP_KEEP_DAYS days.
   backup:

@@ -4,14 +4,18 @@ import { fileURLToPath } from 'node:url';
 import {
   ActionRowBuilder, AttachmentBuilder, AutoModerationActionType, AutoModerationRuleEventType, AutoModerationRuleKeywordPresetType, AutoModerationRuleTriggerType,
   ButtonBuilder, ButtonStyle, ChannelType, Client, EmbedBuilder, Events, GatewayIntentBits, GuildVerificationLevel, MessageFlags, Partials, PermissionFlagsBits as P,
-  PermissionsBitField, type CategoryChannel, type ForumChannel, type Guild, type GuildBasedChannel, type GuildMember, type Interaction, type Message, type NewsChannel,
+  PermissionsBitField, type ButtonInteraction, type CategoryChannel, type ForumChannel, type Guild, type GuildBasedChannel, type GuildMember, type Interaction, type Message, type NewsChannel,
   type OverwriteResolvable, type PartialGuildMember, type PartialMessage, type Role, type TextChannel,
 } from 'discord.js';
-import { getBotConfig, type Level } from './botconfig.js';
+import { getBotConfig, saveBotConfig, type Level } from './botconfig.js';
 import { answer, commandNames, render, uptime } from './botengine.js';
-import { BOT_PERMISSIONS, EVERYONE, FORUM_TAGS, LAYOUT, ROLES, RULES, type Access, type ChannelDef, type ChannelKey, type RoleKey } from './discordlayout.js';
+import { BOT_PERMISSIONS, EVERYONE, FORUM_TAGS, LAYOUT, ROLES, RULES, type Access, type ChannelDef, type ChannelKey, type RankKey, type RoleKey, type SubKey } from './discordlayout.js';
 import { deleteSecret, getSecret, getState, setSecret, setState } from './secrets.js';
-import { twitchStatus, type StreamInfo } from './twitch.js';
+import { onHighlight } from './highlights.js';
+import { allLinks, CODE_MINUTES, linkOf, linkOfLogin, newCode, onUnlinked, saveSubTier, unlink, type Link } from './links.js';
+import { onMassChanged, rankFor } from './ranks.js';
+import { RANK_NAMES } from './settings.js';
+import { subTiers, twitchStatus, type StreamInfo } from './twitch.js';
 import { shorten, youtubeStatus, type Video } from './youtube.js';
 
 /** The Discord bot: builds the server once, then runs role buttons, go-live posts, welcome, commands and the mod log. */
@@ -22,9 +26,11 @@ export const discordStatus = {
   configured: false, connected: false, botName: null as string | null, inviteUrl: null as string | null, error: null as string | null,
   guilds: [] as { id: string; name: string }[], guild: null as null | { id: string; name: string; members: number; community: boolean; missing: string[] },
   built: false, building: false,
+  /** connected Twitch viewers, and whether the rank roles exist yet */
+  linked: 0, ranksReady: false, rankError: null as string | null,
 };
 type Saved = { guildId: string; roles: Partial<Record<RoleKey, string>>; categories: Record<string, string>; channels: Partial<Record<ChannelKey, string>>;
-  posts: Partial<Record<'welcome' | 'rules' | 'roles' | 'ask', string>>; done?: boolean; live?: { stream: string; message: string | null; startedAt: string; ended?: boolean } };
+  posts: Partial<Record<'welcome' | 'rules' | 'roles' | 'ranks' | 'ask', string>>; done?: boolean; live?: { stream: string; message: string | null; startedAt: string; ended?: boolean } };
 let saved: Saved | null = null;
 let client: Client | null = null;
 let notify: () => void = () => {};
@@ -36,6 +42,7 @@ export async function startDiscord(onChange: () => void, logger: (m: string) => 
   saved = await getState<Saved>('discord');
   const t = await getSecret<{ token: string }>('discord');
   discordStatus.configured = !!t;
+  startRanks();
   if (t) void connect(t.token);
 }
 
@@ -65,7 +72,7 @@ async function connect(token: string): Promise<void> {
   client = c;
   const guard = <A extends unknown[]>(what: string, fn: (...a: A) => Promise<void>) => (...a: A) => { fn(...a).catch(err => log(`Discord ${what} failed: ${(err as Error).message}`)); };
   const ready = new Promise<void>(res => c.once(Events.ClientReady, () => res()));
-  c.on(Events.ClientReady, () => { refresh(); log(`Discord bot connected as ${c.user!.tag}`); });
+  c.on(Events.ClientReady, () => { refresh(); void syncAll(); log(`Discord bot connected as ${c.user!.tag}`); });
   for (const ev of [Events.GuildCreate, Events.GuildDelete, Events.GuildUpdate, Events.GuildRoleUpdate] as const) c.on(ev as any, () => refresh());
   c.on(Events.Error, err => log(`Discord error: ${err.message}`));
   c.on(Events.ShardDisconnect, () => { if (c === client) { discordStatus.connected = false; notify(); } });
@@ -111,8 +118,23 @@ export function refresh(): void {
     guilds: c.guilds.cache.map(x => ({ id: x.id, name: x.name })),
     guild: g ? { id: g.id, name: g.name, members: g.memberCount, community: g.features.includes('COMMUNITY'), missing: missingPermissions(g) } : null,
     built: !!g && saved?.guildId === g.id && !!saved.done,
+    ranksReady: !!g && RANK_KEYS.every(k => roleOf(g, k)) && SUB_KEYS.every(k => roleOf(g, k)) && !!saved?.posts.ranks,
   });
   notify();
+}
+
+/** A link to the server that never expires, saved as the {discord} link. */
+export async function createInvite(): Promise<string> {
+  const g = guild();
+  if (!g) throw new Error(client?.guilds.cache.size ? 'pick a server first' : 'the Discord bot is not in a server yet');
+  await g.channels.fetch();
+  const me = g.members.me!, open = [...g.channels.cache.values()].filter((c): c is TextChannel | NewsChannel =>
+    (c.type === ChannelType.GuildText || c.type === ChannelType.GuildAnnouncement) && c.permissionsFor(g.roles.everyone).has(P.ViewChannel) && c.permissionsFor(me).has(P.CreateInstantInvite));
+  const channel = (['welcome', 'rules', 'general'] as ChannelKey[]).map(k => open.find(c => c.id === saved?.channels[k])).find(Boolean) ?? open.sort((a, b) => a.rawPosition - b.rawPosition)[0];
+  if (!channel) throw new Error('the bot may not create invites in any channel that new members can see');
+  const url = `https://discord.gg/${(await channel.createInvite({ maxAge: 0, maxUses: 0, reason: 'Link for !discord' })).code}`;
+  await saveBotConfig({ ...getBotConfig(), discordInvite: url });
+  return url;
 }
 
 // ---------------------------------------------------------------- building the server
@@ -189,6 +211,7 @@ export async function buildServer(): Promise<string[]> {
     await posts(g, s, did);
     await autoMod(g, s, did);
     s.done = true; await save();
+    void syncAll();
     return did;
   } finally { discordStatus.building = false; refresh(); }
 }
@@ -220,9 +243,9 @@ const text = (g: Guild, id?: string) => (id ? g.channels.cache.get(id) : undefin
 
 async function posts(g: Guild, s: Saved, did: string[]): Promise<void> {
   const m = (k: ChannelKey) => `<#${s.channels[k]}>`;
-  const post = async (key: 'welcome' | 'rules' | 'roles', banner: string, embed: EmbedBuilder, rows: ActionRowBuilder<ButtonBuilder>[] = []) => {
+  const post = async (key: 'welcome' | 'rules' | 'roles' | 'ranks', banner: string, embed: EmbedBuilder, rows: ActionRowBuilder<ButtonBuilder>[] = []) => {
     if (s.posts[key]) return;
-    const msg = await text(g, s.channels[key])!.send({ files: [image(banner)], embeds: [embed.setColor(ORANGE).setImage(`attachment://${banner}`)], components: rows });
+    const msg = await text(g, s.channels[key === 'ranks' ? 'roles' : key])!.send({ files: [image(banner)], embeds: [embed.setColor(ORANGE).setImage(`attachment://${banner}`)], components: rows });
     s.posts[key] = msg.id; did.push(`${key} message`); await save();
   };
   const links: [string, string][] = [...(twitchStatus.login ? [['Twitch', `https://twitch.tv/${twitchStatus.login}`] as [string, string]] : []), ...(youtubeStatus.channelUrl ? [['YouTube', youtubeStatus.channelUrl] as [string, string]] : [])];
@@ -237,6 +260,11 @@ async function posts(g: Guild, s: Saved, did: string[]): Promise<void> {
     `Press a button to get a role, press it again to remove it.\n\n🎯 **Wardogs**: you play it\n🤝 **Squad up**: get pinged when someone needs players\n\n`
     + `🔴 **Live pings**: when the stream starts\n🎬 **Video pings**: new videos and shorts\n📅 **Event pings**: matches and community nights`),
     [new ActionRowBuilder<ButtonBuilder>().addComponents(buttons.slice(0, 5))]);
+  await post('ranks', 'ranks.png', new EmbedBuilder().setDescription(
+    `Watching and chatting on Twitch earns you **mass**. The more you have, the higher your rank, and your rank here follows by itself.\n\n`
+    + `**Ranks:** ${RANK_NAMES.join(' → ')}\n**Subs:** Orbit (Tier 1 and Prime), Freefall (Tier 2), Devoured (Tier 3). Every sub also opens the supporter channels.\n\n`
+    + `**How to connect:** press the button, copy your code and type it in the Twitch chat. Press the button again any time to see your mass.`),
+    [new ActionRowBuilder<ButtonBuilder>().addComponents(new ButtonBuilder().setCustomId('twitch:link').setLabel('Connect Twitch / my rank').setEmoji('🪐').setStyle(ButtonStyle.Primary))]);
   if (!s.posts.ask) {
     const ask = g.channels.cache.get(s.channels.ask!);
     const guide = 'Ask about Wardogs, the GWL league, ARACHNE and how to join, the stream, or my setup.\n\n**One question per post**, with a clear title. Anyone may answer. I read them all, just not always the same day.';
@@ -271,7 +299,80 @@ async function autoMod(g: Guild, s: Saved, did: string[]): Promise<void> {
 const roleOf = (g: Guild, key: RoleKey): Role | undefined => saved?.guildId === g.id && saved.roles[key] ? g.roles.cache.get(saved.roles[key]!) : undefined;
 const channelOf = (g: Guild, key: ChannelKey) => saved?.guildId === g.id ? text(g, saved.channels[key]) : undefined;
 
+// ---------------------------------------------------------------- Twitch rank and sub roles
+const RANK_KEYS = RANK_NAMES.map((_, i) => `rank${i}` as RankKey), SUB_KEYS: SubKey[] = ['sub1000', 'sub2000', 'sub3000'];
+const SUB_NAME: Record<string, string> = Object.fromEntries(SUB_KEYS.map(k => [k.slice(3), ROLES.find(r => r.key === k)!.name]));
+
+let queue: Promise<unknown> = Promise.resolve();   // one at a time, so two updates never fight over the same member
+const inQueue = (fn: () => Promise<void>) => { const p = queue.then(fn).catch(err => { log(`Discord ranks failed: ${(err as Error).message}`); }); queue = p; return p; };
+
+function startRanks(): void {
+  onUnlinked(ended => { void inQueue(async () => { for (const e of ended) await setRoles(e.discord_id, null, null, !!e.sub_tier); await countLinks(); }); });
+  // right away on a rank-up or sub, and everyone every 10 minutes (sub ended, gifted sub, changed thresholds)
+  const syncLogin = async (login: string) => { const link = await linkOfLogin(login); if (link) void inQueue(() => syncLinks([link])); };
+  onHighlight(async h => { if (h.login && ['rankup', 'sub', 'resub'].includes(h.kind)) await syncLogin(h.login); });
+  onMassChanged(login => { syncLogin(login).catch(err => log(`Discord ranks failed: ${(err as Error).message}`)); });
+  setInterval(() => { void syncAll(); }, 10 * 60_000).unref();
+}
+async function countLinks(): Promise<void> { const n = (await allLinks()).length; if (n !== discordStatus.linked) { discordStatus.linked = n; notify(); } }
+const syncAll = () => inQueue(async () => { await syncLinks(await allLinks()); await countLinks(); });
+
+async function syncLinks(links: Link[]): Promise<void> {
+  if (!links.length || !client?.isReady()) return;
+  const subs = await subTiers(links.map(l => l.twitch_id));
+  for (const l of links) {
+    const tier = subs ? subs.get(l.twitch_id) ?? null : undefined;   // undefined = Twitch did not say: leave sub roles alone
+    if (await setRoles(l.discord_id, rankFor(Number(l.mass ?? 0)).tier, tier, !!l.sub_tier) && tier !== undefined && tier !== l.sub_tier) await saveSubTier(l.discord_id, tier);
+  }
+}
+/** Gives a member exactly these rank and sub roles. hadSub: Supporter came from the bot, so the bot may take it away again. */
+async function setRoles(discordId: string, rank: number | null, sub: string | null | undefined, hadSub: boolean): Promise<boolean> {
+  const g = guild(); if (!g || saved?.guildId !== g.id) return false;
+  const m = await g.members.fetch(discordId).catch(() => null); if (!m) return false;   // left the server
+  const want = new Set<RoleKey>(rank == null ? [] : [`rank${rank}`]), managed: RoleKey[] = [...RANK_KEYS];
+  if (sub !== undefined) {
+    managed.push(...SUB_KEYS); if (hadSub) managed.push('supporter');
+    if (sub) { want.add(`sub${sub}` as SubKey); want.add('supporter'); }
+  }
+  try {
+    for (const k of want) { const r = roleOf(g, k); if (r && !m.roles.cache.has(r.id)) await m.roles.add(r, 'Twitch rank'); }
+    for (const k of managed) { const r = roleOf(g, k); if (r && !want.has(k) && m.roles.cache.has(r.id)) await m.roles.remove(r, 'Twitch rank'); }
+    if (discordStatus.rankError) { discordStatus.rankError = null; notify(); }
+    return true;
+  } catch (err) {
+    const text = (err as { code?: number }).code === 50013 ? 'The bot may not give rank roles. In Discord, open Server Settings → Roles and drag the bot\'s own role above the rank roles.' : `Rank roles: ${(err as Error).message}`;
+    if (discordStatus.rankError !== text) { discordStatus.rankError = text; notify(); }
+    return false;
+  }
+}
+
+function describe(l: Link): string {
+  const r = rankFor(Number(l.mass ?? 0)), n = (x: number) => x.toLocaleString('en-US');
+  return `Connected to Twitch as **${(l.display_name ?? l.login ?? 'unknown').replace(/([*_`~|>\\])/g, '\\$1')}**.\nRank **${r.name}** with ${n(r.mass)} mass${r.next ? `, ${n(r.next.at - r.mass)} more to **${r.next.name}**` : ', the highest rank there is'}.`
+    + (l.sub_tier ? `\nSub: **${SUB_NAME[l.sub_tier] ?? 'yes'}**. Thank you!` : '');
+}
+const linkedReply = (l: Link) => ({ content: describe(l), components: [new ActionRowBuilder<ButtonBuilder>().addComponents(new ButtonBuilder().setCustomId('twitch:unlink').setLabel('Disconnect').setStyle(ButtonStyle.Secondary))] });
+async function onLinkButton(i: ButtonInteraction<'cached'>): Promise<void> {
+  if (i.customId === 'twitch:unlink') {
+    await unlink({ discordId: i.user.id });
+    await i.update({ content: 'Disconnected. Your rank roles are being removed.', components: [] });
+    return;
+  }
+  const have = await linkOf(i.user.id);
+  if (have) { await i.reply({ ...linkedReply(have), flags: MessageFlags.Ephemeral }); void inQueue(() => syncLinks([have])); return; }
+  if (!twitchStatus.login) { await i.reply({ content: 'Twitch is not connected right now. Try again later.', flags: MessageFlags.Ephemeral }); return; }
+  const code = newCode(i.user.id, i.user.username, l => {
+    void inQueue(async () => {
+      await syncLinks([l]); await countLinks();
+      await i.editReply(linkedReply(await linkOf(l.discord_id) ?? l)).catch(() => {});   // the private message in Discord turns into the result
+    });
+  });
+  await i.reply({ flags: MessageFlags.Ephemeral, content: `Type this in the Twitch chat within ${CODE_MINUTES} minutes, with the Twitch account you watch with:\n\`\`\`!link ${code}\`\`\`It also works while the stream is offline. Only type codes you got here yourself, never one somebody sent you.`,
+    components: [new ActionRowBuilder<ButtonBuilder>().addComponents(new ButtonBuilder().setStyle(ButtonStyle.Link).setLabel('Open Twitch chat').setURL(`https://www.twitch.tv/popout/${twitchStatus.login}/chat`))] });
+}
+
 async function onButton(i: Interaction): Promise<void> {
+  if (i.isButton() && i.inCachedGuild() && i.customId.startsWith('twitch:') && i.guild.id === guild()?.id) return onLinkButton(i);
   if (!i.isButton() || !i.inCachedGuild() || !i.customId.startsWith('role:')) return;
   const def = ROLES.find(r => r.pick && r.key === i.customId.slice(5)), role = def && roleOf(i.guild, def.key);
   if (!role) { await i.reply({ content: 'That role no longer exists. A moderator can fix it.', flags: MessageFlags.Ephemeral }); return; }
@@ -291,7 +392,14 @@ async function onMessage(m: Message): Promise<void> {
   if (/^!commands\b/i.test(m.content) && getBotConfig().enabled) {
     if (Date.now() - (lastList.get(m.channelId) ?? 0) < 20_000) return;
     lastList.set(m.channelId, Date.now());
-    const names = commandNames('discord'); if (names.length) await m.reply(`Commands: ${names.join(' ')}`);
+    await m.reply(`Commands: ${['!rank', ...commandNames('discord')].join(' ')}`);
+    return;
+  }
+  if (/^!rank\b/i.test(m.content) && getBotConfig().enabled) {
+    if (Date.now() - (lastList.get(`rank:${m.author.id}`) ?? 0) < 10_000) return;
+    lastList.set(`rank:${m.author.id}`, Date.now());
+    const l = await linkOf(m.author.id), where = saved?.channels.roles ? `<#${saved.channels.roles}>` : 'the roles channel';
+    await m.reply({ content: l ? describe(l) : `Connect your Twitch account in ${where} first.`, allowedMentions: { parse: [], repliedUser: false } });
     return;
   }
   const reply = await answer('discord', { id: m.author.id, name: m.member.displayName, login: m.author.username, level: levelOf(m.member) }, m.content, async () => ({
@@ -308,6 +416,7 @@ async function onDelete(m: Message | PartialMessage): Promise<void> {
 }
 async function onJoin(m: GuildMember): Promise<void> {
   if (m.guild.id !== guild()?.id || m.user.bot) return;
+  const known = await linkOf(m.id); if (known) void inQueue(() => syncLinks([known]));   // came back: gets the rank back
   const cfg = getBotConfig().discord, days = Math.floor((Date.now() - m.user.createdTimestamp) / 86_400_000);
   await logLine(m.guild, 0x4fd18b, `**Joined** <@${m.id}> (${m.user.username}), account is ${days} day${days === 1 ? '' : 's'} old${days < 7 ? ' ⚠️ new account' : ''}`);
   const msg = cfg.welcome && render(cfg.welcomeMessage, { user: `<@${m.id}>`, roles: saved?.channels.roles ? `<#${saved.channels.roles}>` : 'roles', rules: saved?.channels.rules ? `<#${saved.channels.rules}>` : 'rules' });

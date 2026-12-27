@@ -15,7 +15,8 @@ const EXTRA = (process.env.ALLOWED_IPS ?? '').split(',').map(s => s.trim()).filt
 const OPEN = ['/api/health', '/api/pc/hello'];
 let pc: string | null = null;
 
-const address = (req: FastifyRequest) => req.ip.replace(/^::ffff:/i, '');
+/** On the Pi every visit comes through the front door (pi/door), which passes on the real address and proves itself with the key. */
+const address = (req: FastifyRequest) => (KEY && req.headers['x-void-door'] === KEY ? String(req.headers['x-forwarded-for'] ?? '') : req.ip).replace(/^::ffff:/i, '');
 const local = (ip: string) => ip === '::1' || ip.startsWith('127.');
 /** Docker's own address on its network. If visitors show up as this, their real address is hidden and must not be trusted. */
 function gateway(): string | null {
@@ -37,7 +38,7 @@ export async function setupAccess(app: FastifyInstance, log: (m: string) => void
     if (origin && (req.method !== 'GET' || req.headers.upgrade) && URL.parse(origin)?.host !== req.headers.host) return reply.code(403).send({ error: 'request from another website refused' });
     if (!KEY || OPEN.includes(req.url.split('?')[0])) return;
     const ip = address(req);
-    if (local(ip) || ip === pc || EXTRA.includes(ip)) return;
+    if ((local(ip) && !req.headers['x-void-door']) || ip === pc || EXTRA.includes(ip)) return;
     return reply.code(403).type('text/html').send(page(ip));
   });
   app.post('/api/pc/hello', async (req, reply) => {
